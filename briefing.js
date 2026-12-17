@@ -40,7 +40,7 @@ async function loadTripHistory(){
   const r=await fetch('/api/archive');if(!r.ok)throw Error();const rows=await r.json();
   if(!rows.length)node.textContent='No completed trips yet.';
   for(const row of rows){const link=document.createElement('a');link.className='pdf-download';link.href='/api/manifest.pdf?archive='+row.id;link.textContent=row.title;const group=document.createElement('div'),upload=document.createElement('button'),status=document.createElement('span');upload.textContent='Copy PDF to S3';status.setAttribute('role','status');group.append(link,upload,status);node.append(group);
-   upload.onclick=async()=>{if(!confirm('Upload this final manifest to your configured AWS S3 bucket?'))return;upload.disabled=true;try{
+   upload.onclick=async()=>{if(!await askHere(upload,'Upload this final manifest to your configured AWS S3 bucket?'))return;upload.disabled=true;try{
     const res=await fetch('/api/archive-upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:row.id})});const data=await res.json();if(!res.ok)throw Error(data.error);status.textContent=' Saved to '+data.location;
    }catch(e){status.textContent=' '+e.message}finally{upload.disabled=false}}}
  }catch{node.textContent='Trip history could not be loaded.'}

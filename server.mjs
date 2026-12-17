@@ -16,6 +16,7 @@ await mkdir(dir,{recursive:true});
 const db=new DatabaseSync(path.join(dir,'dispatch.sqlite'));
 db.exec('PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, body TEXT);CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY, time TEXT, action TEXT, manifest TEXT, detail TEXT)');
 db.exec('CREATE TABLE IF NOT EXISTS trip_archive(id INTEGER PRIMARY KEY, title TEXT, html TEXT)');
+db.exec('CREATE TABLE IF NOT EXISTS saved_routes(id INTEGER PRIMARY KEY,name TEXT COLLATE NOCASE UNIQUE,token TEXT,stops INTEGER)');
 const {seed,planTrip}=planner,{indiaRoads}=presets;
 function fresh(){
   const s=structuredClone(seed);
@@ -94,7 +95,11 @@ function draft(old,body){
  if(old.manifest)throw Error('Reopen this dispatch before changing its load.');
  if(!body || !body.manual || Array.isArray(body.manual) || typeof body.manual!=='object')throw Error('Invalid workspace draft.');
  const s={...old};for(const key of ['days','capacity','cargoLitres','manual','road'])s[key]=body[key];
- for(const p of s.catalog)p.available=body.catalog.find(x=>x.id===p.id)?.available;
+ s.routeChosen=Boolean(body.routeChosen);
+ const categories=body.categories||old.categories||[...new Set(old.catalog.map(p=>p.group))];
+ if(!Array.isArray(categories)||categories.some(n=>typeof n!=='string'||!/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .()_-]{0,59}$/u.test(n)||n.toLowerCase()==='all')||new Set(categories.map(n=>n.toLowerCase())).size!==categories.length)throw Error('Invalid or duplicate category.');
+ s.categories=categories;
+ for(const p of s.catalog){const entry=body.catalog.find(x=>x.id===p.id);if(!entry||!categories.includes(entry.group))throw Error('Choose a valid category.');p.group=entry.group;p.available=entry.available}
  if(body.customRoute){const route=getCache('route:'+body.customRoute.token);if(!route)throw Error('Recalculate the custom route first.');s.customRoute=route}
  const allowed=new Map(s.villages.map(v=>[v.id,v.name]));
  for(const v of s.customRoute?.stops||[])allowed.set(v.id,v.name);
@@ -147,7 +152,7 @@ function documentFor(state){
  if(!state.manifest)throw Error('Confirm the dispatch before exporting its manifest.');
  return manifestDocument(state,state.road==='custom'?state.customRoute:indiaRoads[state.road||'pass']);
 }
-const assets=new Set(['briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+const assets=new Set(['workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
  try{
@@ -157,6 +162,12 @@ http.createServer(async(req,res)=>{
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)throw failure(403,'Open the local dashboard.');
    if(!req.headers['content-type']?.startsWith('application/json'))throw failure(415,'JSON is required.');
    const body=await bodyOf(req);
+   if(url.pathname==='/api/saved-routes'){
+    const name=String(body.name||'').trim(),route=getCache('route:'+body.token);
+    if(!route||!safeName(name)||name.length>80)throw Error('Choose a calculated route and enter a name up to 80 characters.');
+    if(db.prepare('SELECT id FROM saved_routes WHERE name=?').get(name))throw Error('That route name is already used. Choose another name.');
+    db.prepare('INSERT INTO saved_routes(name,token,stops) VALUES(?,?,?)').run(name,body.token,route.order.length);return json(res,201,{name});
+   }
    if(url.pathname==='/api/archive-upload'){
     if(!process.env.PASS_MANIFEST_BUCKET)throw Error('Set PASS_MANIFEST_BUCKET and restart the backend. See AWS-SETUP.md.');
     const doc=db.prepare('SELECT title,html FROM trip_archive WHERE id=?').get(body.id);
@@ -179,6 +190,9 @@ http.createServer(async(req,res)=>{
    if(url.pathname==='/api/routes')return json(res,200,await makeRoute(body));
   }
   if(req.method==='GET'){
+   if(url.pathname==='/api/saved-routes')return json(res,200,db.prepare('SELECT id,name,stops FROM saved_routes ORDER BY name').all());
+   if(/^\/api\/saved-routes\/\d+$/.test(url.pathname)){const row=db.prepare('SELECT token FROM saved_routes WHERE id=?').get(url.pathname.split('/').pop());if(!row)throw failure(404,'Saved route not found.');return json(res,200,getCache('route:'+row.token))}
+
    if(url.pathname==='/api/workspace')return json(res,200,readState());
    if(url.pathname==='/api/place-at')return json(res,200,await reversePlace(Number(url.searchParams.get('lat')),Number(url.searchParams.get('lon'))));
    if(url.pathname==='/api/archive')return json(res,200,db.prepare('SELECT id,title FROM trip_archive ORDER BY id DESC').all());
@@ -195,4 +209,4 @@ http.createServer(async(req,res)=>{
   }
   throw failure(404,'Not found.');
  }catch(e){json(res,e.status||400,{error:e.message})}
-}).listen(port,'127.0.0.1',()=>console.log('Pass Control is running at http://127.0.0.1:'+port));
+}).listen(port,'127.0.0.1',()=>console.log('Himaaroh is running at http://127.0.0.1:'+port));

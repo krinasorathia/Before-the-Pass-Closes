@@ -1,9 +1,9 @@
-BEFORE THE PASS CLOSES — INDIA DISPATCH
+HIMAAROH — INDIA DISPATCH
 Local full-stack project for planning deliveries, allocating depot stock, tracking receipts, and printing manifests.
 
 START ON WINDOWS
 1. Install Node.js 24 LTS (includes npm).
-2. Extract the ZIP. Open the Before-the-Pass-Closes folder.
+2. Extract the ZIP. Open the Himaaroh folder.
 3. Double-click START-WINDOWS.bat. Keep the terminal open while using the app.
    Or open PowerShell in that folder and run:
        npm start
@@ -12,12 +12,15 @@ No npm install, database setup or API keys are required. The server uses SQLite 
 Opening Dashboard.html directly starts the older browser-only demo. Use the server for custom routing and database storage.
 
 BUILD A ROUTE
-Open Custom route. Choose any Indian state or union territory to zoom, or leave All India selected for an interstate trip. Search by name or click on the map. Check or edit the chosen label and select Set as depot for the starting location. Use Add stop for each delivery. Up/down arrows change order and × removes a stop. Calculate and use route obtains driving directions in the chosen order. The route can cross state boundaries. Stops must be distinct and close to connected roads. A service error leaves the editor open for correction. The three Himachal routes are ready-to-run examples.
+Select Build or edit custom route. Choose any Indian state or union territory to zoom, or leave All India selected for an interstate trip. Search by name or click on the map. Check or edit the chosen label and select Set as depot for the starting location. Use Add stop for each delivery. Up/down arrows change order and × removes a stop. Calculate and use route obtains driving directions in the chosen order. The route can cross state boundaries. Stops must be distinct and close to connected roads. A service error leaves the editor open for correction. For the three Himachal examples, open Demo routes. A new workspace starts with route selection. After calculating a custom route, enter a route name and choose Save route. Open Saved routes to reuse the depot, stops, order and cached driving geometry after restarting. Saved routes are independent of trip reset. To save a variation, give it a different name.
 New locations start with blank stock reports. Use Enter village reports, select the village and fill in On hand plus its daily use or fixed target for at least one supply. Review the Load plan. The planner allocates whole packages subject to stock, weight and volume. The default seeded truck has 850 kg and 2,300 L capacity. Unknown requirements remain unallocated.
 Street maps, new place searches and new driving directions require internet. Directions for previously calculated pairs are cached locally. The geographic overview, presets, saved itinerary, supply planning, printing and playback work with the local server offline. The project does not track a physical truck, check seasonal closures or provide truck-specific clearance.
 
+DEPOT CATEGORIES
+In Depot inventory, open Manage categories. Enter a name to add a category, or select an existing category and enter its new name to rename it. Use Move supply to assign an item. The category filter reflects these changes. Inventory changes are available before dispatch or after reopening a dispatch.
+
 DISPATCH AND CORRECTIONS
-Confirm dispatch and approve the confirmation prompt to deduct the approved packages from the depot. Open Dispatch record. Enter the actual package count, click Confirm receipt, then review the quantity and village in the confirmation prompt. Cancel leaves stock and status unchanged.
+Confirm dispatch and choose Confirm in the inline review to deduct the approved packages from the depot. Open Dispatch record. Enter the actual package count, click Confirm receipt, then review the quantity and village in the inline review. Cancel leaves stock and status unchanged.
 Undo receipt reverses the recorded stock increase and returns that line to Awaiting receipt. Enter a corrected count and confirm again. Reopen dispatch reverses every receipt on that trip, restores the depot packages and lets you revise the route and load. Both actions require confirmation. The printout includes overall status, sent and received quantities and the status of each line. Reset scenario restores the sample workspace after confirmation.
 
 PROJECT COMPONENTS
