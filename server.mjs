@@ -1,0 +1,153 @@
+import http from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile, mkdir} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import planner from './planner.js';
+import presets from './map-routes.js';
+import workflow from './workflow.js';
+
+const root=path.dirname(fileURLToPath(import.meta.url));
+const dir=process.env.PASS_DATA_DIR||path.join(root,'data');
+await mkdir(dir,{recursive:true});
+const db=new DatabaseSync(path.join(dir,'dispatch.sqlite'));
+db.exec('PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, body TEXT);CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY, time TEXT, action TEXT, manifest TEXT, detail TEXT)');
+const {seed,planTrip}=planner,{indiaRoads}=presets;
+function fresh(){
+  const s=structuredClone(seed);
+  s.villages=[...new Set(Object.values(indiaRoads).flatMap(r=>r.order))].map((name,i)=>({id:name,name,reports:structuredClone(seed.villages[i%seed.villages.length].reports)}));
+  return {...s,road:'pass',manual:{},manifest:null};
+}
+db.prepare('INSERT OR IGNORE INTO workspace VALUES(1,0,?)').run(JSON.stringify(fresh()));
+const readState=()=>{const r=db.prepare('SELECT rev,body FROM workspace WHERE id=1').get();return {revision:r.rev,state:JSON.parse(r.body)}};
+const failure=(code,message)=>Object.assign(Error(message),{status:code});
+const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(value))};
+const getCache=key=>{const r=db.prepare('SELECT body FROM cache WHERE key=?').get(key);return r?JSON.parse(r.body):null};
+function cache(key,value){db.prepare('INSERT OR REPLACE INTO cache VALUES(?,?)').run(key,JSON.stringify(value));return value}
+const safeName=s=>typeof s==='string' && s.length>0 && s.length<=160 && !/[<>&"\x00-\x1f]/.test(s);
+const label=s=>String(s||'').replaceAll('&',' and ').replace(/[<>"\x00-\x1f]/g,'').trim().slice(0,160);
+function coord(v){if(!Array.isArray(v)||v.length!==2||!v.every(Number.isFinite)||v[0]<6||v[0]>38||v[1]<67||v[1]>99)throw Error('Select a location in India.');return v.map(n=>Number(n.toFixed(5)))}
+async function upstream(url){
+ try{
+  const r=await fetch(url,{headers:{'User-Agent':'BeforeThePassCloses/2.0 educational dispatch planner','Accept-Language':'en'},signal:AbortSignal.timeout(35000)});
+  const result=await r.json();
+  if(!r.ok && !['NoRoute','NoSegment'].includes(result?.code))throw Error(String(r.status));return result;
+ }catch{throw failure(503,'The map service could not answer. Check the connection and retry. Your itinerary is still open.')}
+}
+let nextSearch=0;
+async function waitForGeocoder(){
+ const delay=Math.max(0,nextSearch-Date.now());nextSearch=Date.now()+delay+1100;
+ await new Promise(resolve=>setTimeout(resolve,delay));
+}
+async function reversePlace(lat,lon){
+ const point=coord([lat,lon]),key='reverse:'+point.join(','),hit=getCache(key);if(hit)return hit;
+ await waitForGeocoder();
+ const result=await upstream('https://nominatim.openstreetmap.org/reverse?'+new URLSearchParams({lat:point[0],lon:point[1],format:'jsonv2',zoom:'12','accept-language':'en'}));
+ const a=result.address||{};
+ if(a.country_code!=='in')return {name:''};
+ return cache(key,{name:label(a.village||a.hamlet||a.town||a.suburb||a.city||result.name),detail:label(result.display_name)});
+}
+async function placeSearch(query){
+ const q=query.trim().slice(0,150);if(q.length<2)return [];
+ const key='place:'+q.toLowerCase(),hit=getCache(key);if(hit)return hit;
+ await waitForGeocoder();
+ const results=await upstream('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({q,format:'jsonv2',countrycodes:'in',limit:'8','accept-language':'en'}));
+ return cache(key,results.map(r=>({name:label(r.name||r.display_name.split(',')[0]),detail:label(r.display_name),point:[+r.lat,+r.lon]})));
+}
+async function makeRoute(input){
+ if(!Array.isArray(input.stops)||!input.stops.length)throw Error('Choose at least one delivery stop.');
+ const points=[input.depot,...input.stops].map(p=>{if(!p||!safeName(p.name))throw Error('Give each point a place name.');return {name:p.name,point:coord(p.point)}});
+ const ids=new Set();for(const p of points){const key=p.point.join(',');if(ids.has(key))throw Error('Each stop and the depot must be distinct.');ids.add(key)}
+ const legs=[];let distance=0;
+ for(let i=1;i<points.length;i++){
+  const from=points[i-1],to=points[i];
+  const pair=[from,to].map(p=>[p.point[1],p.point[0]].join(',')).join(';');
+  const key='leg:'+pair;let leg=getCache(key);
+  if(!leg){
+   const raw=await upstream('https://router.project-osrm.org/route/v1/driving/'+pair+'?overview=full&geometries=geojson&radiuses=1000;1000');
+   if(raw.code!=='Ok'||!raw.routes?.length)throw Error('No driving route found from '+from.name+' to '+to.name+'. Move the pin closer to a connected road.');
+   const line=raw.routes[0];if(!line.distance||line.geometry.coordinates.length<2)throw Error('Two stops snap to the same road point. Move one of them.');
+   leg=cache(key,{metres:line.distance,line:line.geometry.coordinates.map(([lon,lat])=>[lat,lon])});
+  }
+  legs.push(leg.line);distance+=leg.metres;
+ }
+ const existing=new Map();
+ for(const r of Object.values(indiaRoads))r.order.forEach((id,i)=>existing.set(r.legs[i].at(-1).join(','),id));
+ const stops=points.slice(1).map(p=>({...p,id:existing.get(p.point.join(','))||'v'+createHash('sha256').update(p.point.join(',')).digest('hex').slice(0,16)}));
+ const route={name:'Custom route',depot:points[0],stops,order:stops.map(s=>s.id),image:'winter-run.jpg',km:Math.round(distance/100)/10,legs};
+ route.token=createHash('sha256').update(JSON.stringify(route)).digest('hex');
+ return cache('route:'+route.token,route);
+}
+function planned(s){
+ const road=s.road==='custom'?s.customRoute:indiaRoads[s.road||'pass'];
+ if(!road)throw Error('Choose a saved delivery route.');
+ const ids=new Set(road.order),villages=road.order.map(id=>s.villages.find(v=>v.id===id));
+ if(villages.some(v=>!v))throw Error('Missing stop report.');
+ return {order:road.order,plan:planTrip({...s,villages,manual:Object.fromEntries(Object.entries(s.manual).filter(([k])=>ids.has(k.split('-')[0])))})};
+}
+function draft(old,body){
+ if(old.manifest)throw Error('Reopen this dispatch before changing its load.');
+ if(!body || !body.manual || Array.isArray(body.manual) || typeof body.manual!=='object')throw Error('Invalid workspace draft.');
+ const s={...old};for(const key of ['days','capacity','cargoLitres','manual','road'])s[key]=body[key];
+ for(const p of s.catalog)p.available=body.catalog.find(x=>x.id===p.id)?.available;
+ if(body.customRoute){const route=getCache('route:'+body.customRoute.token);if(!route)throw Error('Recalculate the custom route first.');s.customRoute=route}
+ const allowed=new Map(s.villages.map(v=>[v.id,v.name]));
+ for(const v of s.customRoute?.stops||[])allowed.set(v.id,v.name);
+ const inputs=new Map(body.villages.map(v=>[v.id,v]));
+ if(inputs.size!==allowed.size || inputs.size!==body.villages.length)throw Error('Village reports are incomplete. Reload and retry.');
+ const items=new Set(s.catalog.map(p=>p.id));
+ for(const [k,n] of Object.entries(s.manual)){
+  const [v,id]=k.split('-');
+  if(!allowed.has(v)||!items.has(id)||!Number.isInteger(n)||n<0||n>10000)throw Error('Invalid manual load.');
+ }
+ s.villages=[...allowed].map(([id,name])=>{
+  const v=inputs.get(id);if(!v)throw Error('Missing village report.');
+  const reports=Object.fromEntries(s.catalog.map(p=>{
+   const entry=v.reports?.[p.id];
+   if(!Array.isArray(entry)||entry.length!==2 || entry.some((n,i)=>n!==null&&(!Number.isSafeInteger(n)||n<i||n>1000000)))throw Error('Check stock and required quantities for '+name+'.');
+   return [p.id,entry];
+  }));
+  return {id,name,reports};
+ });
+ planned(s);return s;
+}
+async function bodyOf(req){let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>48*1024*1024)throw failure(413,'Workspace request is too large.');chunks.push(c)}return JSON.parse(Buffer.concat(chunks).toString()||'{}')}
+function commit(body){
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  let {revision,state}=readState();
+  if(body.revision!==revision)throw failure(409,'Another tab updated this trip. The latest version has been loaded. Review and retry.');
+  const action=body.action,previousId=state.manifest?.id||'';
+  if(action==='draft')state=draft(state,body.state);
+  else if(action==='reset')state=fresh();
+  else if(['receipt','undo-receipt','reopen','dispatch'].includes(action))workflow.deliveryAction(state,action,body,()=>planned(state));
+  else throw Error('Unknown operation.');
+  db.prepare('UPDATE workspace SET rev=?,body=? WHERE id=1').run(++revision,JSON.stringify(state));
+  if(action!=='draft')db.prepare('INSERT INTO changes(time,action,manifest,detail) VALUES(?,?,?,?)').run(new Date().toISOString(),action,previousId||state.manifest?.id||'',JSON.stringify({key:body.key,count:body.count}));
+  db.exec('COMMIT');return {revision,state};
+ }catch(e){db.exec('ROLLBACK');throw e}
+}
+const assets=new Set(['Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+const port=Number(process.env.PORT)||8080;
+http.createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,'http://localhost');
+  if(!['localhost','127.0.0.1'].includes(new URL('http://'+req.headers.host).hostname))throw failure(403,'Use localhost to open the workspace.');
+  if(req.method==='POST'){
+   if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)throw failure(403,'Open the local dashboard.');
+   if(!req.headers['content-type']?.startsWith('application/json'))throw failure(415,'JSON is required.');
+   const body=await bodyOf(req);
+   if(url.pathname==='/api/workspace')return json(res,200,commit(body));
+   if(url.pathname==='/api/routes')return json(res,200,await makeRoute(body));
+  }
+  if(req.method==='GET'){
+   if(url.pathname==='/api/workspace')return json(res,200,readState());
+   if(url.pathname==='/api/place-at')return json(res,200,await reversePlace(Number(url.searchParams.get('lat')),Number(url.searchParams.get('lon'))));
+   if(url.pathname==='/api/places')return json(res,200,await placeSearch(url.searchParams.get('q')||''));
+   const file=url.pathname==='/'?'Dashboard.html':url.pathname.slice(1);
+   if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}
+  }
+  throw failure(404,'Not found.');
+ }catch(e){json(res,e.status||400,{error:e.message})}
+}).listen(port,'127.0.0.1',()=>console.log('Pass Control is running at http://127.0.0.1:'+port));
