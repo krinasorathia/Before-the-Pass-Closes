@@ -1,3 +1,5 @@
+import {manifestDocument,makePDF} from './manifest.mjs';
+import {verifyCloudPlan,uploadManifest} from './cloud-plan.mjs';
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {readFile, mkdir} from 'node:fs/promises';
@@ -13,6 +15,7 @@ const dir=process.env.PASS_DATA_DIR||path.join(root,'data');
 await mkdir(dir,{recursive:true});
 const db=new DatabaseSync(path.join(dir,'dispatch.sqlite'));
 db.exec('PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, body TEXT);CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY, time TEXT, action TEXT, manifest TEXT, detail TEXT)');
+db.exec('CREATE TABLE IF NOT EXISTS trip_archive(id INTEGER PRIMARY KEY, title TEXT, html TEXT)');
 const {seed,planTrip}=planner,{indiaRoads}=presets;
 function fresh(){
   const s=structuredClone(seed);
@@ -84,7 +87,8 @@ function planned(s){
  if(!road)throw Error('Choose a saved delivery route.');
  const ids=new Set(road.order),villages=road.order.map(id=>s.villages.find(v=>v.id===id));
  if(villages.some(v=>!v))throw Error('Missing stop report.');
- return {order:road.order,plan:planTrip({...s,villages,manual:Object.fromEntries(Object.entries(s.manual).filter(([k])=>ids.has(k.split('-')[0])))})};
+ const input={days:s.days,capacity:s.capacity,cargoLitres:s.cargoLitres,catalog:s.catalog,villages,manual:Object.fromEntries(Object.entries(s.manual).filter(([k])=>ids.has(k.split('-')[0])))};
+ return {order:road.order,input,plan:planTrip(input)};
 }
 function draft(old,body){
  if(old.manifest)throw Error('Reopen this dispatch before changing its load.');
@@ -121,14 +125,29 @@ function commit(body){
   const action=body.action,previousId=state.manifest?.id||'';
   if(action==='draft')state=draft(state,body.state);
   else if(action==='reset')state=fresh();
+  else if(action==='archive'){
+   const m=state.manifest;
+   if(!m||m.plan.rows.some(r=>r.packs&&!Object.hasOwn(m.receipts,r.key)))throw Error('Record all delivery receipts before closing this trip.');
+   const doc=documentFor(state);db.prepare('INSERT INTO trip_archive(title,html) VALUES(?,?)').run(doc.stem,doc.html);
+   state.manifest=null;state.manual={};
+  }
   else if(['receipt','undo-receipt','reopen','dispatch'].includes(action))workflow.deliveryAction(state,action,body,()=>planned(state));
   else throw Error('Unknown operation.');
+  if(action==='dispatch'){
+   const seq=db.prepare("SELECT COUNT(*) AS n FROM changes WHERE action='dispatch'").get().n+1;
+   state.manifest.number='Dispatch '+String(seq).padStart(4,'0');
+   state.manifest.planner=process.env.PASS_LAMBDA_NAME?'AWS Lambda verified':'Local planner';
+  }
   db.prepare('UPDATE workspace SET rev=?,body=? WHERE id=1').run(++revision,JSON.stringify(state));
   if(action!=='draft')db.prepare('INSERT INTO changes(time,action,manifest,detail) VALUES(?,?,?,?)').run(new Date().toISOString(),action,previousId||state.manifest?.id||'',JSON.stringify({key:body.key,count:body.count}));
   db.exec('COMMIT');return {revision,state};
  }catch(e){db.exec('ROLLBACK');throw e}
 }
-const assets=new Set(['Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+function documentFor(state){
+ if(!state.manifest)throw Error('Confirm the dispatch before exporting its manifest.');
+ return manifestDocument(state,state.road==='custom'?state.customRoute:indiaRoads[state.road||'pass']);
+}
+const assets=new Set(['briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
  try{
@@ -138,12 +157,38 @@ http.createServer(async(req,res)=>{
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)throw failure(403,'Open the local dashboard.');
    if(!req.headers['content-type']?.startsWith('application/json'))throw failure(415,'JSON is required.');
    const body=await bodyOf(req);
+   if(url.pathname==='/api/archive-upload'){
+    if(!process.env.PASS_MANIFEST_BUCKET)throw Error('Set PASS_MANIFEST_BUCKET and restart the backend. See AWS-SETUP.md.');
+    const doc=db.prepare('SELECT title,html FROM trip_archive WHERE id=?').get(body.id);
+    if(!doc)throw failure(404,'Archived trip not found.');
+    return json(res,200,await uploadManifest(await makePDF(doc.html),doc.title));
+   }
+   if(url.pathname==='/api/cloud-check'||(url.pathname==='/api/workspace'&&body.action==='dispatch'&&process.env.PASS_LAMBDA_NAME)){
+    const snapshot=readState();if(snapshot.revision!==body.revision)throw failure(409,'Reload to use the latest workspace.');
+    if(snapshot.state.manifest)throw Error('A dispatch has already been approved.');
+    const {input,plan}=planned(snapshot.state);const verification=await verifyCloudPlan(input,plan);
+    if(url.pathname==='/api/archive-upload'){
+    if(!process.env.PASS_MANIFEST_BUCKET)throw Error('Set PASS_MANIFEST_BUCKET and restart the backend. See AWS-SETUP.md.');
+    const doc=db.prepare('SELECT title,html FROM trip_archive WHERE id=?').get(body.id);
+    if(!doc)throw failure(404,'Archived trip not found.');
+    return json(res,200,await uploadManifest(await makePDF(doc.html),doc.title));
+   }
+   if(url.pathname==='/api/cloud-check')return json(res,200,{...verification,revision:snapshot.revision});
+   }
    if(url.pathname==='/api/workspace')return json(res,200,commit(body));
    if(url.pathname==='/api/routes')return json(res,200,await makeRoute(body));
   }
   if(req.method==='GET'){
    if(url.pathname==='/api/workspace')return json(res,200,readState());
    if(url.pathname==='/api/place-at')return json(res,200,await reversePlace(Number(url.searchParams.get('lat')),Number(url.searchParams.get('lon'))));
+   if(url.pathname==='/api/archive')return json(res,200,db.prepare('SELECT id,title FROM trip_archive ORDER BY id DESC').all());
+   if(url.pathname==='/api/manifest.pdf'){
+    const archived=url.searchParams.get('archive');
+    const doc=archived?db.prepare('SELECT title AS stem,html FROM trip_archive WHERE id=?').get(archived):documentFor(readState().state);
+    if(!doc)throw failure(404,'Archived manifest not found.');
+    const bytes=await makePDF(doc.html);
+    res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':"attachment; filename=Delivery-Manifest.pdf; filename*=UTF-8''"+encodeURIComponent(doc.stem+'.pdf'),'Cache-Control':'no-store'});return res.end(bytes);
+   }
    if(url.pathname==='/api/places')return json(res,200,await placeSearch(url.searchParams.get('q')||''));
    const file=url.pathname==='/'?'Dashboard.html':url.pathname.slice(1);
    if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}

@@ -43,3 +43,9 @@ National atlas sources: Natural Earth 1:10m Admin 1, countries and populated pla
 https://www.naturalearthdata.com/
 https://www.geonames.org/
 https://creativecommons.org/licenses/by/4.0/
+
+HACKATHON WALKTHROUGH
+Open Closure planning in Mission overview. Enter an expected departure and pass-closure time. Compare each stop’s estimated finish with the cutoff. Change the route order or departure time to explore a missed cutoff. Compare the current closure duration with longer scenarios to see unmet supply lines and missing reports. The cutoff and travel rate are entered assumptions, not a live weather forecast.
+Review the village reports and approve the load. Use AWS-SETUP.md to connect your existing allocation Lambda. The configured cloud check runs before depot inventory changes.
+After dispatch, Download manifest PDF generates a dedicated A4 file. It uses an installed Edge or Chrome browser on the server computer. Windows installations in standard locations are detected. For another installation set PASS_BROWSER to the full path to the executable. Open the downloaded PDF to print it. A sample is in examples/.
+Confirm or correct receipts, then close the trip to archive its final manifest. Closure is final; review shortages before confirming. The depot and villages carry their updated stocks into the next trip. Completed trips provides PDF downloads and optional private S3 upload.
