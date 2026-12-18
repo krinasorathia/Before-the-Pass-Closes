@@ -60,7 +60,7 @@ const tripMap = (() => {
  function addLabels(node,map,road,hasStreetCoverage){
   const overlay=document.createElement('div');overlay.className='place-layer';overlay.setAttribute('aria-hidden','true');node.append(overlay);
   const measuring=document.createElement('canvas').getContext('2d');
-  const stops=[[(road.depot?.name||'Manali')+' depot',...road.legs[0][0],'stop-name'],...road.legs.map((line,i)=>[road.stops?.[i].name||road.order[i],...line.at(-1),'stop-name'])];
+  const stops=[[(road.depot?.name||'Manali')+' depot',...(road.depot?.point||road.legs[0][0]),'stop-name'],...road.legs.map((line,i)=>[road.stops?.[i].name||road.order[i],...(road.stops?.[i].point||line.at(-1)),'stop-name'])];
   const selected=new Set(['Manali',...road.order].map(n=>n.toLowerCase()));
   const priority={place:0,waterway:1,transportation_name:2,mountain_peak:3};
   const nearby=regionalLabels.filter(([n])=>!selected.has(n.toLowerCase())).sort((a,b)=>priority[a[3]]-priority[b[3]]);
@@ -108,13 +108,15 @@ const tripMap = (() => {
    L.geoJSON({type:'GeometryCollection',geometries:features},{pane:'regional-base',interactive:false,style:style[layer]}).addTo(base);
   }
   const bounds=L.latLngBounds(legs.flat());
+  if(road.depot)bounds.extend(road.depot.point);
+  for(const stop of road.stops||[])bounds.extend(stop.point);
   const fit=()=>map.fitBounds(bounds,{padding:[38,35],maxZoom:14,animate:false});
   const details=L.layerGroup();
   for(const other of Object.values(indiaRoads))if(other!==road)L.polyline(other.legs.flat(),{color:'#777b76',weight:2,opacity:.7,interactive:false}).addTo(details);
   L.polyline(legs.flat(),{color:'#5c3a1f',weight:6,interactive:false}).addTo(details);
   L.polyline(legs.flat(),{color:'#ffae48',weight:3.5,interactive:false}).addTo(details);
-  L.marker(legs[0][0],{icon:icon('D','depot-pin'),title:(road.depot?.name||'Manali')+' depot'}).bindTooltip((road.depot?.name||'Manali')+' depot').addTo(details);
-  markers=legs.map((line,i)=>L.marker(line.at(-1),{icon:icon(i+1,'stop-pin'),title:road.stops?.[i].name||road.order[i]}).bindTooltip((i+1)+'. '+(road.stops?.[i].name||road.order[i])).addTo(details));
+  L.marker(road.depot?.point||legs[0][0],{icon:icon('D','depot-pin'),title:(road.depot?.name||'Manali')+' depot'}).bindTooltip((road.depot?.name||'Manali')+' depot').addTo(details);
+  markers=legs.map((line,i)=>L.marker(road.stops?.[i].point||line.at(-1),{icon:icon(i+1,'stop-pin'),title:road.stops?.[i].name||road.order[i]}).bindTooltip((i+1)+'. '+(road.stops?.[i].name||road.order[i])).addTo(details));
   truck=L.marker(position(),{icon:truckIcon,title:'Delivery truck',zIndexOffset:1000}).addTo(details);
   const locator=L.circleMarker(legs[0][0],{radius:6,color:'#542c16',fillColor:'#fdae4e',fillOpacity:1}).bindTooltip((road.depot?.name||'Manali · Himachal Pradesh'),{permanent:true,direction:'right'});
   function layers(){const local=map.getZoom()>=9;for(const group of [base]){if(local&&!map.hasLayer(group))group.addTo(map);if(!local&&map.hasLayer(group))map.removeLayer(group)}if(!map.hasLayer(details))details.addTo(map);if(local||road.depot)locator.remove();else if(!map.hasLayer(locator))locator.addTo(map)}

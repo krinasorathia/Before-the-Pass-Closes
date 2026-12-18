@@ -1,5 +1,7 @@
 import {manifestDocument,makePDF} from './manifest.mjs';
 import {verifyCloudPlan,uploadManifest} from './cloud-plan.mjs';
+import {deliveryOrder,roadMatrix} from './route-order.mjs';
+import demoBundle from './optimized-demos.js';
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {readFile, mkdir} from 'node:fs/promises';
@@ -31,7 +33,7 @@ const getCache=key=>{const r=db.prepare('SELECT body FROM cache WHERE key=?').ge
 function cache(key,value){db.prepare('INSERT OR REPLACE INTO cache VALUES(?,?)').run(key,JSON.stringify(value));return value}
 const safeName=s=>typeof s==='string' && s.length>0 && s.length<=160 && !/[<>&"\x00-\x1f]/.test(s);
 const label=s=>String(s||'').replaceAll('&',' and ').replace(/[<>"\x00-\x1f]/g,'').trim().slice(0,160);
-function coord(v){if(!Array.isArray(v)||v.length!==2||!v.every(Number.isFinite)||v[0]<6||v[0]>38||v[1]<67||v[1]>99)throw Error('Select a location in India.');return v.map(n=>Number(n.toFixed(5)))}
+function coord(v){if(!Array.isArray(v)||v.length!==2||!v.every(Number.isFinite)||v[0]<6||v[0]>38||v[1]<67||v[1]>99)throw Error('Select a location in India.');return [...v]}
 async function upstream(url){
  try{
   const r=await fetch(url,{headers:{'User-Agent':'BeforeThePassCloses/2.0 educational dispatch planner','Accept-Language':'en'},signal:AbortSignal.timeout(35000)});
@@ -59,10 +61,32 @@ async function placeSearch(query){
  const results=await upstream('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({q,format:'jsonv2',countrycodes:'in',limit:'8','accept-language':'en'}));
  return cache(key,results.map(r=>({name:label(r.name||r.display_name.split(',')[0]),detail:label(r.display_name),point:[+r.lat,+r.lon]})));
 }
+const placesDb=new DatabaseSync(path.join(root,'gazetteer','india.sqlite3'),{readOnly:true});
+const suggestions=placesDb.prepare(`
+ SELECT p.name,p.area,p.state,p.lat,p.lon FROM names n JOIN places p ON p.id=n.id
+ WHERE n.key>=? AND n.key<? AND (?='' OR p.state=?)
+ GROUP BY p.id ORDER BY max(n.key=?) DESC,p.pop DESC,length(p.name),p.name,p.id LIMIT 12
+`);
+function suggestPlaces(query,state){
+ const prefix=query.trim().slice(0,100).toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'');
+ if(prefix.length<2)return [];
+ return suggestions.all(prefix,prefix+String.fromCodePoint(0x10ffff),state,state,prefix).map(p=>({
+  name:label(p.name),detail:[p.name,p.area,p.state].filter(Boolean).join(', '),point:[p.lat,p.lon]
+ }));
+}
+function namedRoute(route,name){
+ if(route.savedName===name)return route;
+ const token=createHash('sha256').update(JSON.stringify([route.token,name])).digest('hex');
+ return cache('route:'+token,{...route,token,name,savedName:name});
+}
 async function makeRoute(input){
  if(!Array.isArray(input.stops)||!input.stops.length)throw Error('Choose at least one delivery stop.');
  const points=[input.depot,...input.stops].map(p=>{if(!p||!safeName(p.name))throw Error('Give each point a place name.');return {name:p.name,point:coord(p.point)}});
  const ids=new Set();for(const p of points){const key=p.point.join(',');if(ids.has(key))throw Error('Each stop and the depot must be distinct.');ids.add(key)}
+ const orderKey='open-road-order-v1:'+JSON.stringify(points.map(p=>p.point));
+ let order=getCache(orderKey);
+ if(!order){order=deliveryOrder(await roadMatrix(points.map(p=>p.point),upstream));cache(orderKey,order)}
+ const sorted=[points[0],...order.map(i=>points[i])];points.splice(0,points.length,...sorted);
  const legs=[];let distance=0;
  for(let i=1;i<points.length;i++){
   const from=points[i-1],to=points[i];
@@ -79,12 +103,12 @@ async function makeRoute(input){
  const existing=new Map();
  for(const r of Object.values(indiaRoads))r.order.forEach((id,i)=>existing.set(r.legs[i].at(-1).join(','),id));
  const stops=points.slice(1).map(p=>({...p,id:existing.get(p.point.join(','))||'v'+createHash('sha256').update(p.point.join(',')).digest('hex').slice(0,16)}));
- const route={name:'Custom route',depot:points[0],stops,order:stops.map(s=>s.id),image:'winter-run.jpg',km:Math.round(distance/100)/10,legs};
+ const route={orderingVersion:1,name:'Custom route',depot:points[0],stops,order:stops.map(s=>s.id),image:'winter-run.jpg',km:Math.round(distance/100)/10,legs};
  route.token=createHash('sha256').update(JSON.stringify(route)).digest('hex');
  return cache('route:'+route.token,route);
 }
 function planned(s){
- const road=s.road==='custom'?s.customRoute:indiaRoads[s.road||'pass'];
+ const road=s.road==='custom'?s.customRoute:(s.optimizedDemo?demoBundle.optimizedDemos:indiaRoads)[s.road||'pass'];
  if(!road)throw Error('Choose a saved delivery route.');
  const ids=new Set(road.order),villages=road.order.map(id=>s.villages.find(v=>v.id===id));
  if(villages.some(v=>!v))throw Error('Missing stop report.');
@@ -95,10 +119,19 @@ function draft(old,body){
  if(old.manifest)throw Error('Reopen this dispatch before changing its load.');
  if(!body || !body.manual || Array.isArray(body.manual) || typeof body.manual!=='object')throw Error('Invalid workspace draft.');
  const s={...old};for(const key of ['days','capacity','cargoLitres','manual','road'])s[key]=body[key];
+ s.optimizedDemo=Boolean(body.optimizedDemo);
  s.routeChosen=Boolean(body.routeChosen);
  const categories=body.categories||old.categories||[...new Set(old.catalog.map(p=>p.group))];
  if(!Array.isArray(categories)||categories.some(n=>typeof n!=='string'||!/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .()_-]{0,59}$/u.test(n)||n.toLowerCase()==='all')||new Set(categories.map(n=>n.toLowerCase())).size!==categories.length)throw Error('Invalid or duplicate category.');
  s.categories=categories;
+ const oldIds=new Set(old.catalog.map(p=>p.id));
+ if(!Array.isArray(body.catalog)||new Set(body.catalog.map(p=>p.id)).size!==body.catalog.length)throw Error('Invalid supply catalogue.');
+ s.catalog=old.catalog.map(p=>({...p}));
+ for(const entry of body.catalog.filter(p=>!oldIds.has(p.id))){
+  if(!/^item[a-f0-9]{32}$/.test(entry.id)||![entry.name,entry.unit].every(v=>safeName(v)&&v.trim()===v&&v.length<=80)||!['daily','target'].includes(entry.mode))throw Error('Enter a valid supply name, unit and planning basis.');
+  const {id,name,unit,pack,kg,litres,available,group,mode}=entry;
+  s.catalog.push({id,name,unit,pack,kg,litres,available,group,mode});
+ }
  for(const p of s.catalog){const entry=body.catalog.find(x=>x.id===p.id);if(!entry||!categories.includes(entry.group))throw Error('Choose a valid category.');p.group=entry.group;p.available=entry.available}
  if(body.customRoute){const route=getCache('route:'+body.customRoute.token);if(!route)throw Error('Recalculate the custom route first.');s.customRoute=route}
  const allowed=new Map(s.villages.map(v=>[v.id,v.name]));
@@ -112,7 +145,8 @@ function draft(old,body){
  }
  s.villages=[...allowed].map(([id,name])=>{
   const v=inputs.get(id);if(!v)throw Error('Missing village report.');
-  const reports=Object.fromEntries(s.catalog.map(p=>{
+  if(!v.reports||typeof v.reports!=='object'||Array.isArray(v.reports)||Object.keys(v.reports).some(key=>!items.has(key)))throw Error('Invalid camp requirements.');
+  const reports=Object.fromEntries(s.catalog.filter(p=>Object.hasOwn(v.reports,p.id)).map(p=>{
    const entry=v.reports?.[p.id];
    if(!Array.isArray(entry)||entry.length!==2 || entry.some((n,i)=>n!==null&&(!Number.isSafeInteger(n)||n<i||n>1000000)))throw Error('Check stock and required quantities for '+name+'.');
    return [p.id,entry];
@@ -150,9 +184,9 @@ function commit(body){
 }
 function documentFor(state){
  if(!state.manifest)throw Error('Confirm the dispatch before exporting its manifest.');
- return manifestDocument(state,state.road==='custom'?state.customRoute:indiaRoads[state.road||'pass']);
+ return manifestDocument(state,state.road==='custom'?state.customRoute:(state.optimizedDemo?demoBundle.optimizedDemos:indiaRoads)[state.road||'pass']);
 }
-const assets=new Set(['workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+const assets=new Set(['optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
  try{
@@ -166,7 +200,8 @@ http.createServer(async(req,res)=>{
     const name=String(body.name||'').trim(),route=getCache('route:'+body.token);
     if(!route||!safeName(name)||name.length>80)throw Error('Choose a calculated route and enter a name up to 80 characters.');
     if(db.prepare('SELECT id FROM saved_routes WHERE name=?').get(name))throw Error('That route name is already used. Choose another name.');
-    db.prepare('INSERT INTO saved_routes(name,token,stops) VALUES(?,?,?)').run(name,body.token,route.order.length);return json(res,201,{name});
+    const named=namedRoute(route,name);
+    db.prepare('INSERT INTO saved_routes(name,token,stops) VALUES(?,?,?)').run(name,named.token,route.order.length);return json(res,201,named);
    }
    if(url.pathname==='/api/archive-upload'){
     if(!process.env.PASS_MANIFEST_BUCKET)throw Error('Set PASS_MANIFEST_BUCKET and restart the backend. See AWS-SETUP.md.');
@@ -177,7 +212,7 @@ http.createServer(async(req,res)=>{
    if(url.pathname==='/api/cloud-check'||(url.pathname==='/api/workspace'&&body.action==='dispatch'&&process.env.PASS_LAMBDA_NAME)){
     const snapshot=readState();if(snapshot.revision!==body.revision)throw failure(409,'Reload to use the latest workspace.');
     if(snapshot.state.manifest)throw Error('A dispatch has already been approved.');
-    const {input,plan}=planned(snapshot.state);const verification=await verifyCloudPlan(input,plan);
+    const {input,plan}=planned(snapshot.state);if(body.action==='dispatch'&&!plan.weight)throw Error('Assign at least one package before dispatch.');const verification=await verifyCloudPlan(input,plan);
     if(url.pathname==='/api/archive-upload'){
     if(!process.env.PASS_MANIFEST_BUCKET)throw Error('Set PASS_MANIFEST_BUCKET and restart the backend. See AWS-SETUP.md.');
     const doc=db.prepare('SELECT title,html FROM trip_archive WHERE id=?').get(body.id);
@@ -191,7 +226,12 @@ http.createServer(async(req,res)=>{
   }
   if(req.method==='GET'){
    if(url.pathname==='/api/saved-routes')return json(res,200,db.prepare('SELECT id,name,stops FROM saved_routes ORDER BY name').all());
-   if(/^\/api\/saved-routes\/\d+$/.test(url.pathname)){const row=db.prepare('SELECT token FROM saved_routes WHERE id=?').get(url.pathname.split('/').pop());if(!row)throw failure(404,'Saved route not found.');return json(res,200,getCache('route:'+row.token))}
+   if(/^\/api\/saved-routes\/\d+$/.test(url.pathname)){const row=db.prepare('SELECT name,token FROM saved_routes WHERE id=?').get(url.pathname.split('/').pop());if(!row)throw failure(404,'Saved route not found.');const saved=getCache('route:'+row.token);
+    if(!saved)throw failure(404,'Saved route data is missing.');
+    if(saved.orderingVersion===1 && saved.savedName===row.name)return json(res,200,saved);
+    const updated=namedRoute(saved.orderingVersion===1?saved:await makeRoute(saved),row.name);
+    db.prepare('UPDATE saved_routes SET token=? WHERE id=? AND token=?').run(updated.token,url.pathname.split('/').pop(),row.token);
+    return json(res,200,updated)}
 
    if(url.pathname==='/api/workspace')return json(res,200,readState());
    if(url.pathname==='/api/place-at')return json(res,200,await reversePlace(Number(url.searchParams.get('lat')),Number(url.searchParams.get('lon'))));
@@ -203,6 +243,7 @@ http.createServer(async(req,res)=>{
     const bytes=await makePDF(doc.html);
     res.writeHead(200,{'Content-Type':'application/pdf','Content-Disposition':"attachment; filename=Delivery-Manifest.pdf; filename*=UTF-8''"+encodeURIComponent(doc.stem+'.pdf'),'Cache-Control':'no-store'});return res.end(bytes);
    }
+   if(url.pathname==='/api/place-suggestions')return json(res,200,suggestPlaces(url.searchParams.get('q')||'',url.searchParams.get('state')||''));
    if(url.pathname==='/api/places')return json(res,200,await placeSearch(url.searchParams.get('q')||''));
    const file=url.pathname==='/'?'Dashboard.html':url.pathname.slice(1);
    if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}

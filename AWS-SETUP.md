@@ -85,3 +85,5 @@ AWS references
 - https://docs.aws.amazon.com/cli/latest/reference/lambda/invoke.html
 - https://docs.aws.amazon.com/lambda/latest/dg/lambda-api-permissions-ref.html
 - https://docs.aws.amazon.com/cli/latest/reference/s3api/put-object.html
+
+For camp-specific supplies, deploy the updated `index.mjs` to your planner Lambda. The planner skips supplies the camp has not requested and accepts additions to the depot catalogue.

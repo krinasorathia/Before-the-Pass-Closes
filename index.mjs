@@ -3,7 +3,7 @@ export function planTrip({days,capacity,cargoLitres=null,catalog,villages,manual
     return Number.isSafeInteger(n) && n>=min && n<=max;
   }
   if(!integer(days,1,30)||!integer(capacity,1,5000)) throw Error("Use 1–30 days and a payload of 1–5,000 kg.");
-  if(!Array.isArray(catalog)||!catalog.length||catalog.length>20||!Array.isArray(villages)||!villages.length) throw Error("Supply catalogue or villages missing.");
+  if(!Array.isArray(catalog)||!catalog.length||!Array.isArray(villages)||!villages.length) throw Error("Supply catalogue or villages missing.");
   for(const list of [catalog,villages]){
     if(list.some(x=>typeof x.id!=="string"||!/^\w+$/.test(x.id))||new Set(list.map(x=>x.id)).size!==list.length) throw Error("Use unique IDs.");
   }
@@ -17,7 +17,9 @@ export function planTrip({days,capacity,cargoLitres=null,catalog,villages,manual
   }
   const rows=[];
   for(const v of villages) for(const p of catalog){
-    const [stock,use]=v.reports[p.id]??[null,null];
+    const report=v.reports[p.id];
+    if(!report||report.every(value=>value===null))continue;
+    const [stock,use]=report;
     if(stock!==null&&!integer(stock,0,1000000)||use!==null&&!integer(use,1,1000000)) throw Error("Check reported stock and daily use.");
     rows.push({key:v.id+"-"+p.id,village:v.id,item:p.id,stock,use,unknown:stock===null||use===null,packs:0});
   }
@@ -28,6 +30,7 @@ export function planTrip({days,capacity,cargoLitres=null,catalog,villages,manual
   const coverage=r=>(r.stock+r.packs*products[r.item].pack)/demand(r);
   for(const [key,n] of Object.entries(manual)){
     const r=rows.find(x=>x.key===key);
+    if(!r&&n===0)continue; // Older drafts can contain a zero override on an unrequested item.
     if(!r||!integer(n,0,10000)||r.unknown&&n>0||available[r.item]<n) throw Error("Manual load exceeds depot stock or lacks a report.");
     r.packs=n; available[r.item]-=n; weight+=n*products[r.item].kg; volume+=n*(products[r.item].litres??0);
   }
