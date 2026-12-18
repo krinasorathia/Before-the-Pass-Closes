@@ -1,9 +1,10 @@
-HIMAAROH — INDIA DISPATCH
+SETU — SMART ECOSYSTEM FOR TRANSPORT & UTILITIES
+Bridging Communities. Empowering Resilience.
 Local full-stack project for planning deliveries, allocating depot stock, tracking receipts, and printing manifests.
 
 START ON WINDOWS
 1. Install Node.js 24 LTS (includes npm).
-2. Extract the ZIP. Open the Himaaroh folder.
+2. Extract the ZIP. Open the SETU folder.
 3. Double-click START-WINDOWS.bat. Keep the terminal open while using the app.
    Or open PowerShell in that folder and run:
        npm start

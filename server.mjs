@@ -186,7 +186,7 @@ function documentFor(state){
  if(!state.manifest)throw Error('Confirm the dispatch before exporting its manifest.');
  return manifestDocument(state,state.road==='custom'?state.customRoute:(state.optimizedDemo?demoBundle.optimizedDemos:indiaRoads)[state.road||'pass']);
 }
-const assets=new Set(['optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+const assets=new Set(['optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','setu-logo.png','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
  try{
@@ -246,8 +246,8 @@ http.createServer(async(req,res)=>{
    if(url.pathname==='/api/place-suggestions')return json(res,200,suggestPlaces(url.searchParams.get('q')||'',url.searchParams.get('state')||''));
    if(url.pathname==='/api/places')return json(res,200,await placeSearch(url.searchParams.get('q')||''));
    const file=url.pathname==='/'?'Dashboard.html':url.pathname.slice(1);
-   if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}
+   if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}
   }
   throw failure(404,'Not found.');
  }catch(e){json(res,e.status||400,{error:e.message})}
-}).listen(port,'127.0.0.1',()=>console.log('Himaaroh is running at http://127.0.0.1:'+port));
+}).listen(port,'127.0.0.1',()=>console.log('SETU is running at http://127.0.0.1:'+port));
