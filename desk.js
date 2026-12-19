@@ -11,7 +11,7 @@ let revision=0,writing=false,usable=true;
 if(!fullStack)try{state=JSON.parse(localStorage.getItem(storeKey))||state}catch{}
 const root=document.querySelector('#screen'),msg=document.querySelector('#message');
 const pages=['Mission overview','Load plan','Village reports','Depot inventory','Dispatch record'];
-const symbols=['◈','▤','⌂','▦','▧'];
+const symbols=Array(13).fill("");
 const palette={'Food':'#bd8c4f','Water':'#3f87a4','Shelter':'#6b8a68','Hygiene':'#ac7188','First aid':'#c46e50','Power':'#9b8553','Communications':'#746a97','Snow clearance':'#566c7f','Heating':'#c28249','Infant care':'#bc8ba0','Livestock care':'#7c9862','Mobility support':'#8487ab','Water infrastructure':'#579699','Crew protection':'#c99854'};
 const products=Object.fromEntries(seed.catalog.map(p=>[p.id,p])),names=Object.fromEntries(seed.villages.map(v=>[v.id,v.name]));
 const num=(kind,id,val,label,min=0,max=1000000)=>'<input type="number" step="1" min="'+min+'" max="'+max+'" aria-label="'+label+'" data-kind="'+kind+'" data-id="'+id+'" value="'+(val??'')+'">';
@@ -89,7 +89,7 @@ function drawMap(){
 }
 function tripPanel(){
  return panel('Delivery trip',originName(displayedRoad())+' depot · India. Zoom in to explore roadside delivery stops.',
- '<div class="map-actions"><button id="drive" class="primary">Start truck</button><label>Playback speed <select id="drive-speed"><option value="1">1× · Real time</option><option value="10">10×</option><option value="60">60×</option></select></label><button id="street-layer" aria-pressed="false">Online street detail</button><button data-edit-route>Choose village stops</button><button id="fit-trip">Fit route</button><button id="india-view">View India</button><span role="status" id="drive-status"></span><span id="trip-eta"></span></div><div id="india-map" aria-label="Interactive road map"></div><small>Estimated at 25 km/h with a 3-minute delivery stop in each village. Actual receipts are recorded in Dispatch record.</small>');
+ '<div class="map-actions"><button id="drive" class="primary">Start truck</button><label>Playback speed <select id="drive-speed"><option value="1">1× · Real time</option><option value="10">10×</option><option value="60">60×</option></select></label><button id="street-layer" aria-pressed="false">Online street detail</button><button data-edit-route>Choose village stops</button><button id="fit-trip">Fit route</button><button id="india-view">View India</button><span role="status" id="drive-status"></span><span id="trip-eta"></span></div><div id="india-map" aria-label="Interactive road map"></div><small>Simulation · 25 km/h cap · 3 min per stop plus 15 seconds per package. Actual receipts are recorded in Dispatch record.</small>');
 }
 function previewOverview(road){
  return roadSelector()+'<section class="scene preview-scene" style="--road-photo:url('+road.image+')"><div class="scene-copy"><div class="scene-label">ROUTE PREVIEW</div><h1>'+road.name+'</h1><p>'+originName(road)+' → '+itineraryNames(road).join(' → ')+'</p></div></section>'+tripPanel();
@@ -107,7 +107,7 @@ function overview(plan){
  const exceptions=issues.map(r=>'<div class="exception"><div><b>'+products[r.item].name+'</b><small>'+names[r.village]+' · '+r.reason+'</small></div><button data-jump="'+r.key+'">'+(r.unknown?'Check report':r.gap+' '+products[r.item].unit+' short')+' ↗</button></div>').join('')||'<p>All known requirements are covered.</p>';
  const ordered=Object.entries(weights).sort((a,b)=>b[1]-a[1]);
  const composition=ordered.map(([g,n])=>'<div class="group-line"><span>'+g+'</span><i><em style="width:'+n/(ordered[0][1]||1)*100+'%;background:'+(palette[g]||'#54796d')+'"></em></i><b>'+n+' kg</b></div>').join('');
- return roadSelector()+'<div class="mast">'+trip+truck+'</div>'+(previousTrip?'':tripPanel())+'<div class="sectiontitle"><h2>Village readiness</h2><span>Outbound delivery order</span></div><div class="stops">'+stops+'</div>'+
+ return roadSelector()+'<div class="mast">'+trip+truck+'</div>'+ (previousTrip?'':overviewTools(currentRoad(),plan))+'<div class="sectiontitle"><h2>Village readiness</h2><span>Outbound delivery order</span></div><div class="stops">'+stops+'</div>'+
  '<div class="operations"><section class="panel"><div class="panelhead"><h2>Dispatch exceptions</h2><b>'+issues.length+'</b></div><div class="feed">'+exceptions+'</div></section><section class="panel"><h2>Payload breakdown</h2><div class="breakdown">'+composition+'</div></section></div>'+
  (previousTrip?panel('Route & trip settings','Schematic route. Gold marks the selected delivery road. Grey roads and dots show the surrounding village network.','<div class="route"><canvas role="img" aria-label="'+currentRoad().name+' from depot via '+currentRoad().order.map(id=>names[id]).join(', ')+'"></canvas></div>'+settings()):settings());
 }
@@ -119,25 +119,27 @@ function manifestSummary(manifest,plan){
  return '<p class="manifest-status"><strong>Dispatch status · '+status+'</strong><br>'+confirmed.length+' of '+sent.length+' supply lines confirmed · '+short+' short deliveries</p>';
 }
 function render(){
+ if(!sessionStorage.getItem('brief-start')){const now=Date.now()-new Date().getTimezoneOffset()*60000;sessionStorage.setItem('brief-start',new Date(now).toISOString().slice(0,16));sessionStorage.setItem('brief-deadline',new Date(now+7200000).toISOString().slice(0,16))}
+ clearInterval(window.closureTimer);
  for(const v of state.villages)names[v.id]=v.name;for(const p of state.catalog)products[p.id]=p;
  if(!currentRoad().order.includes(village))village=currentRoad().order[0];
  const m=state.manifest,plan=m?.plan||routePlan(),rows=plan.rows.filter(r=>r.village===village&&(category==='All'||products[r.item].group===category));
- nav.innerHTML=pages.map((t,i)=>'<button data-tab="'+t+'" aria-current="'+(tab===t)+'"><span>'+symbols[i]+'</span>'+t+'</button>').join('');
+ nav.innerHTML=(fullStack?[...pages,'Trips','Emergencies',...operationsTabs]:pages).map((t,i)=>'<button data-tab="'+t+'" aria-current="'+(tab===t)+'"><span>'+symbols[i]+'</span>'+t+'</button>').join('');
  document.querySelector('#crumb').textContent=tab;
  const title='<div class="intro"><span class="kicker">SETU</span><h1>'+tab+'</h1></div>';
- let body='';
+ let body=tab==='Trips'?'<div id="board"></div>':operationsTabs.includes(tab)?missionPage(currentRoad(),plan):'';
  const landing=!previousTrip && !state.routeChosen && !state.manifest && state.road!=='custom' && (!state.road||state.road==='pass');
  if(tab==='Mission overview'&&landing)body='<section class="scene" style="--road-photo:url(winter-run.jpg)"><div class="scene-copy"><h1>SETU</h1><p>Choose a depot and delivery stops to plan your trip.</p></div></section>'+roadSelector();
  if(tab==='Mission overview'&&!landing)body=isRoutePreview()?previewOverview(displayedRoad()):overview(plan);
  const loadingRows=rows.filter(r=>r.packs||r.gap||r.unknown||Object.hasOwn(state.manual,r.key));
  if(tab==='Load plan')body=settings()+filters(true)+panel(names[village]+' loading sheet','A blank package field uses the recommendation. Enter a number to lock that quantity; other rows recalculate.',(loadingRows.length?'':'<p>No packages or outstanding requirements for this selection.</p>')+table(['Supply','Loading unit','Packages','Quantity sent','Outstanding'],loadingRows.map(r=>{const p=products[r.item];return [p.name+'<small>'+p.group+'</small>',p.pack+' '+p.unit+' / '+p.kg+' kg',m||r.unknown?r.packs:num('manual',r.key,state.manual[r.key]??null,'Lock packages '+r.key,0,10000).replace('value=','placeholder="'+r.packs+'" value='),r.packs*p.pack+' '+p.unit,r.unknown?'<span class="warn">Report needed</span>':r.gap?'<span class="warn">'+r.gap+' '+p.unit+'</span><small>'+r.reason+'</small>':'<span class="good">Covered</span>']}))+'<div class="actions"><b>Entire truck · '+plan.weight+' / '+plan.capacity+' kg</b>'+btn(m?'record':plan.weight?'dispatch':'empty-load',m?'View dispatch record':plan.weight?'Confirm dispatch':'Review empty load',true)+'</div>');
- if(tab==='Village reports')body=filters(true)+(m?'':campRequirements())+panel(names[village]+' stock report','Consumables use a daily rate. Equipment uses a fixed target for the whole village. Leave stock blank for an unknown quantity.',table(['Supply','Unit','On hand','Planning basis','Requirement',...(m?[]:[''])],rows.map(r=>{const p=products[r.item],a=state.villages.find(v=>v.id===village).reports[r.item];return [p.name,p.unit,m?(a[0]??'Unknown'):num('stock',r.key,a[0],'Stock '+r.key),p.mode==='target'?'Village target':'Daily use',m?a[1]:num('use',r.key,a[1],'Requirement '+r.key,1),...(m?[]:['<button data-remove-item="'+p.id+'">Remove</button>'])]})));
+ if(tab==='Village reports')body=filters(true)+(m?'':profileEditor()+campRequirements())+panel(names[village]+' stock report','Consumables use a daily rate. Equipment uses a fixed target for the whole village. Leave stock blank for an unknown quantity.',table(['Supply','Unit','On hand','Planning basis','Requirement',...(m?[]:[''])],rows.map(r=>{const p=products[r.item],a=state.villages.find(v=>v.id===village).reports[r.item];return [p.name,p.unit,m?(a[0]??'Unknown'):num('stock',r.key,a[0],'Stock '+r.key),p.mode==='target'?'Village target':'Daily use',m?a[1]:num('use',r.key,a[1],'Requirement '+r.key,1),...(m?[]:['<button data-remove-item="'+p.id+'">Remove</button>'])]})));
  if(tab==='Depot inventory')body=categoryManager()+filters(false)+'<div class="groups">'+state.catalog.filter(p=>category==='All'||category===p.group).map(p=>'<section class="card" style="--c:'+(palette[p.group]||'#54796d')+'"><span class="micro">'+p.group+'</span><h3>'+p.name+'</h3><small>'+p.pack+' '+p.unit+' per package · '+p.kg+' kg gross · '+p.litres+' L packed</small><div class="line"><label for="inv-'+p.id+'">Depot packages</label>'+(m?p.available:num('depot',p.id,p.available,'Depot '+p.id,0,10000).replace('<input','<input id="inv-'+p.id+'"'))+'</div></section>').join('')+'</div>';
- if(tab==='Dispatch record')body=m?panel((m.number||'Delivery manifest'),'Dispatched '+new Date(m.time).toLocaleString()+' · '+plan.weight+' kg · '+plan.days+'-day closure · '+currentRoad().name+' · '+currentRoad().km+' km · '+originName(currentRoad())+' depot → '+itineraryNames(currentRoad()).join(' → '),manifestSummary(m,plan)+(fullStack?'<a class="pdf-download" href="/api/manifest.pdf">Download manifest PDF</a>':btn('print','Print manifest'))+btn('reopen','Reopen dispatch')+(fullStack&&plan.rows.filter(r=>r.packs).every(r=>Object.hasOwn(m.receipts,r.key))?btn('archive','Close trip and archive manifest'): '')+table(['Village','Supply','Sent','Received','Status'],plan.rows.filter(r=>r.packs).map(r=>{let done=Object.hasOwn(m.receipts,r.key);return [names[r.village],products[r.item].name,r.packs,done?m.receipts[r.key]:'<span class="print-only">—</span>'+num('received',r.key,r.packs,'Received '+r.key,0,r.packs),done?(m.receipts[r.key]===r.packs?'Delivered':'Short delivery')+' <button data-undo="'+r.key+'">Undo receipt</button>':'Awaiting receipt <button data-receipt="'+r.key+'">Confirm receipt</button>']}))):panel('Awaiting dispatch','Confirm the load for the selected road to create a manifest and start recording deliveries.',btn('plan','Open loading sheet →',true));
+ if(tab==='Dispatch record')body=m?panel((m.number||'Delivery manifest'),'Dispatched '+new Date(m.time).toLocaleString()+' · '+plan.weight+' kg · '+plan.days+'-day closure · '+currentRoad().name+' · '+currentRoad().km+' km · '+originName(currentRoad())+' depot → '+itineraryNames(currentRoad()).join(' → '),manifestSummary(m,plan)+(fullStack?'<a class="pdf-download" href="/api/manifest.pdf">Download manifest PDF</a>':btn('print','Print manifest'))+(account.role==='admin'?btn('reopen','Reopen dispatch'):'')+(fullStack&&plan.rows.filter(r=>r.packs).every(r=>Object.hasOwn(m.receipts,r.key))?btn('archive','Close trip and archive manifest'): '')+receiptGroups(m)):panel('Awaiting dispatch','Confirm the load for the selected road to create a manifest and start recording deliveries.',btn('plan','Open loading sheet →',true));
  if(fullStack&&tab==='Dispatch record')body+=panel('Completed trips','Download the signed-off delivery record for a previous trip.','<div id="trip-history"></div>');
  if(fullStack&&tab===pages[0]&&!state.manifest)body=body.replace('<div class="sectiontitle">',briefingMarkup()+'<div class="sectiontitle">');
  tripMap.detach();
- root.innerHTML=(tab==="Mission overview"?"":roadSelector()+title)+body;drawMap();bindWorkspaceTools();
+ root.innerHTML=(tab==="Mission overview"?"":roadSelector()+title)+body;drawMap();bindWorkspaceTools();if(fullStack)bindPortal();if(fullStack)bindOperations();
  if(document.querySelector('#trip-history'))loadTripHistory();
  if(document.querySelector('#brief-deadline'))mountBriefing(state,currentRoad(),routePlan(),revision);
  if(!previousTrip && tab===pages[0]&&!landing)tripMap.mount(document.querySelector("#india-map"),displayedRoad(),isRoutePreview()?null:plan,(state.manifest?.id||"preview")+"-"+displayedRoad().name);
@@ -170,7 +172,15 @@ async function act(fn,action='draft',data={}){
   msg.textContent=e.message+(usable?'':' Reload after the server is reachable.');
  }finally{writing=false;document.querySelector('main').inert=false;nav.inert=false;render()}
 }
-document.querySelector('nav').onclick=e=>{const target=e.target.closest('[data-tab]');if(target){tab=target.dataset.tab;category='All';render()}};
+document.querySelector('nav').onclick=async e=>{
+ const target=e.target.closest('[data-tab]')
+ if(!target||writing)return
+ tab=target.dataset.tab;category='All'
+ if(fullStack){
+  try{await loadWorkspace();account=await teamCall()}catch(err){msg.textContent=err.message;return}
+ }
+ render()
+};
 root.onchange=e=>{if(e.target.id==="category"){category=e.target.value;render();return;}const {kind,id}=e.target.dataset;if(!kind||kind==='received')return;act(()=>{const n=e.target.value===''?null:Number(e.target.value);if(['days','capacity','cargoLitres'].includes(kind))state[kind]=n;
 else if(kind==='manual'){if(n===null)delete state.manual[id];else state.manual[id]=n}
 else if(kind==='depot')state.catalog.find(x=>x.id===id).available=n;
@@ -205,6 +215,10 @@ if(action==='reopen'&&state.manifest){
  if(await askHere(e.target.closest('button')||e.target,'Reopen this dispatch? All receipts for this trip will be reversed, village stock adjusted, and the loaded packages returned to the depot.'))act(()=>{previewRoad=null;previewRoute=null;tab='Load plan'},'reopen');
  return;
 }
+if(e.target.dataset.batch){
+ await reviewVillage(e.target);
+ return;
+}
 const undo=e.target.dataset.undo;
 if(undo||receipt){
  const key=undo||receipt,m=state.manifest,r=m?.plan.rows.find(r=>r.key===key);if(!r)return;
@@ -220,12 +234,80 @@ if(undo||receipt){
 document.querySelector('#reset').onclick=async e=>{if(await askHere(e.target.closest('button')||e.target,'Discard this workspace trip and restore the sample reports?'))act(()=>{tripMap.clear();previewRoad=null;previewRoute=null;state=initial();village='A';category='All';tab=pages[0]},'reset')};
 async function startWorkspace(){
  if(fullStack){
-  try{await loadWorkspace();document.querySelector('.local').innerHTML='<i></i> SQLite workspace'}
+  try{await loadWorkspace();document.querySelector('.local').innerHTML='<i></i> Local workspace'}
   catch{usable=false;root.textContent='Unable to open the backend. Run npm start in the project folder and open http://127.0.0.1:8080.';return}
  }render();
 }
-startWorkspace();
+
 document.querySelector('#home').onclick=e=>{e.preventDefault();tab='Mission overview';render()};
 const footer=document.querySelector('footer');
 if(previousTrip)footer.insertAdjacentHTML('beforeend',' · <a href="Dashboard.html">Open Manali dispatch</a>');
 else try{if(localStorage.getItem('north-pass-dispatch-v3'))footer.insertAdjacentHTML('beforeend',' · <a href="?previous=1">Open previous simulated trip</a>')}catch{}
+
+function receiptGroups(manifest, fieldOnly=false){
+ if(account.role==='dispatcher'){
+ return '<p>Village representatives confirm deliveries. This record updates automatically.</p>'+manifest.stops.map(id=>{
+ const rows=manifest.plan.rows.filter(r=>r.village===id&&r.packs)
+ if(!rows.length)return ''
+ return '<section class="village-receipt"><h3 class="receipt-heading">'+names[id]+'</h3>'+table(['Supply','Sent','Received','Status'],rows.map(r=>{
+ const count=manifest.receipts[r.key]
+ return [products[r.item].name,r.packs,count??'—',count===undefined?'Awaiting village':count===r.packs?'Delivered':'Short delivery']
+ }))+'</section>'
+ }).join('')
+ }
+ const queue=localRead('queue:'+manifest.id,{})
+ const groups=[]
+ for(const id of manifest.stops||currentRoad().order){
+  const rows=manifest.plan.rows.filter(r=>r.village===id&&r.packs>0)
+  const done=r=>Object.hasOwn(manifest.receipts,r.key)
+  const visible=fieldOnly?rows.filter(r=>!done(r)&&queue[r.key]):rows
+  if(!visible.length)continue
+  const pending=visible.filter(r=>!done(r))
+  const short=visible.filter(r=>done(r)&&manifest.receipts[r.key]<r.packs)
+  const summary=pending.length+' pending · '+short.length+' short'
+  const action=pending.length?'<button class="primary" data-batch="'+id+'">Confirm village receipt</button>':''
+  const body=table(['Supply','Sent','Received','Status'],visible.map(r=>{
+   if(done(r))return [products[r.item].name,r.packs,manifest.receipts[r.key],(manifest.receipts[r.key]===r.packs?'Delivered':'Short delivery')+' <button data-undo="'+r.key+'">Undo receipt</button>']
+   const q=queue[r.key]
+   const input=num('received',r.key,q?.count??r.packs,'Received '+r.key,0,r.packs)
+   return [products[r.item].name+(q?'<small>Field report · '+escapeText(q.time)+'</small>':''),r.packs,input,'<label><input type="checkbox" data-defer="'+r.key+'"> Still pending</label>']
+  }))
+  groups.push('<section class="village-receipt"><div class="receipt-heading"><h3>'+names[id]+'</h3><span>'+summary+'</span>'+action+'</div>'+body+'</section>')
+ }
+ return groups.length?'<p>Received defaults to sent unless a field report is queued. Reduce a count for a short delivery. Tick Still pending to leave an item open for later. Zero records a confirmed shortage.</p>'+groups.join(''):''
+}
+async function reviewVillage(button){
+ const m=state.manifest,id=button.dataset.batch,group=button.closest('.village-receipt')
+ const lines=[],exceptions=[]
+ let total=0
+ for(const input of group.querySelectorAll('[data-kind="received"]')){
+  const key=input.dataset.id,row=m.plan.rows.find(r=>r.key===key)
+  const name=products[row.item].name
+  if(group.querySelector('[data-defer="'+key+'"]').checked){
+   exceptions.push(name+' pending');continue
+  }
+  input.required=true
+  if(!input.reportValidity())return
+  const count=input.valueAsNumber
+  if(count<row.packs)exceptions.push(name+' '+count+'/'+row.packs)
+  total+=count
+  lines.push({key,count})
+ }
+ if(!lines.length){msg.textContent='All items are still pending. No quantities were recorded.';button.textContent='All pending · select an item';return}
+ const prompt='Confirm '+total+' packages across '+lines.length+' items for '+names[id]+'? '+exceptions.join(' · ')
+ const controls=group.querySelector('.scroll')
+ controls.inert=true
+ const accepted=await askHere(button,prompt)
+ controls.inert=false
+ if(!accepted)return
+ const drafts=new Map()
+ for(const input of root.querySelectorAll('[data-kind="received"]'))drafts.set(input.dataset.id,input.value)
+ const deferred=new Set([...root.querySelectorAll('[data-defer]:checked')].map(c=>c.dataset.defer))
+ await act(()=>{},'village-receipt',{manifestId:m.id,village:id,lines})
+ if(state.manifest?.id!==m.id)return
+ const queueKey='queue:'+m.id,queue=localRead(queueKey,{})
+ for(const line of lines)if(Object.hasOwn(state.manifest.receipts,line.key))delete queue[line.key]
+ localSave(queueKey,queue)
+ for(const input of root.querySelectorAll('[data-kind="received"]'))if(drafts.has(input.dataset.id))input.value=drafts.get(input.dataset.id)
+ for(const check of root.querySelectorAll('[data-defer]'))check.checked=deferred.has(check.dataset.defer)
+}

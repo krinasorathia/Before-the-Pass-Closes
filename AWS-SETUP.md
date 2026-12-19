@@ -87,3 +87,30 @@ AWS references
 - https://docs.aws.amazon.com/cli/latest/reference/s3api/put-object.html
 
 For camp-specific supplies, deploy the updated `index.mjs` to your planner Lambda. The planner skips supplies the camp has not requested and accepts additions to the depot catalogue.
+
+## Optional SETU stack
+
+Settings now contains the Lambda check. The new SAM template is an optional deployment scaffold. Local dispatch uses the server and SQLite. The template provisions a separate JWT-protected planner API with Cognito, a private manifest bucket, DynamoDB snapshots, SNS and an optional hourly forecast watch. Use AWS CLI credentials and AWS SAM CLI with deployment permissions. Review resources and pricing before accepting deployment.
+
+```powershell
+aws sts get-caller-identity
+sam validate --lint
+sam build
+sam deploy --guided
+```
+
+Set EnableWatch to DISABLED for the first deployment. Use Latitude and Longitude for a single location to monitor. The watch publishes to the stack topic when at least two weather thresholds are crossed. Confirm an email subscription to that topic through SNS to receive messages. With the watch enabled, repeated hourly alerts are possible. Check Lambda logs in CloudWatch.
+
+Use your actual stack outputs in the PowerShell session that starts SETU. Use a Bedrock model ID or inference profile available to your account. The CLI identity needs invocation, publish, put-item and put-object permissions for the selected resources and bedrock:InvokeModel for the briefing.
+
+```powershell
+$env:AWS_REGION = "ap-south-1"
+$env:PASS_LAMBDA_NAME = "LambdaName output"
+$env:PASS_MANIFEST_BUCKET = "Bucket output"
+$env:SETU_TABLE = "TableName output"
+$env:SETU_TOPIC = "TopicArn output"
+$env:SETU_MODEL = "your-enabled-model-id"
+npm start
+```
+
+In Settings run Verify load with Lambda. In Scenarios test Bedrock, the SNS send button and DynamoDB snapshot individually. AWS actions transmit the shown mission summary, which can include camp names. DynamoDB holds summary snapshots. The local dashboard invokes the planner via CLI. The separate POST /plan API accepts the sample event as JSON with a valid user pool JWT. It does not host the local dashboard. Live deployment, accounts, subscriptions and production role enforcement require AWS setup. To remove a test stack, first preserve required data and empty the test bucket, then use sam delete with the correct stack name.

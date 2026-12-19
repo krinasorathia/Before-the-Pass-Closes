@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  Latitude: {Type: String, Default: '32.3163'}
+  Longitude: {Type: String, Default: '77.1574'}
+  EnableWatch: {Type: String, Default: DISABLED, AllowedValues: [ENABLED, DISABLED]}
+Resources:
+  Trips:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      PrimaryKey: {Name: id, Type: String}
+  Alerts:
+    Type: AWS::SNS::Topic
+  Manifests:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+  Users:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Users
+      GenerateSecret: false
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Auth:
+        DefaultAuthorizer: Login
+        Authorizers:
+          Login:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Users}'
+              audience: [!Ref Client]
+  Planner:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs24.x
+      Handler: api.handler
+      CodeUri: aws/
+      Timeout: 30
+      Events:
+        Plan:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /plan, Method: POST}
+  Watch:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs24.x
+      Handler: watch.handler
+      CodeUri: aws/
+      Timeout: 30
+      Environment:
+        Variables: {LAT: !Ref Latitude, LON: !Ref Longitude, TOPIC: !Ref Alerts, TABLE: !Ref Trips}
+      Policies:
+        - DynamoDBWritePolicy: {TableName: !Ref Trips}
+        - SNSPublishMessagePolicy: {TopicName: !GetAtt Alerts.TopicName}
+      Events:
+        Hourly:
+          Type: Schedule
+          Properties: {Schedule: rate(1 hour), State: !Ref EnableWatch}
+Outputs:
+  LambdaName: {Value: !Ref Planner}
+  TopicArn: {Value: !Ref Alerts}
+  TableName: {Value: !Ref Trips}
+  Bucket: {Value: !Ref Manifests}
+  ApiId: {Value: !Ref Api}
+  UserPool: {Value: !Ref Users}
+  ClientId: {Value: !Ref Client}

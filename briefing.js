@@ -1,5 +1,5 @@
 function briefingMarkup(){
- return '<section class="panel briefing"><h2>Closure planning</h2><p>Compare supply shortages and check which stops the truck can finish before the pass closes.</p><div class="brief-fields"><label>Departure <input type="datetime-local" id="brief-start"></label><label>Pass closes <input type="datetime-local" id="brief-deadline"></label></div><div id="brief-timing"></div><h3>Closure scenarios</h3><div id="brief-scenarios"></div><p>Optional AWS check: sends the selected villages, supply reports and truck limits to your configured Lambda and compares its package allocation with the local result. Route ordering is calculated separately.</p><button id="cloud-check">Verify current load with AWS Lambda</button><span id="cloud-result" role="status"></span></section>';
+ return '<section class="panel briefing"><h2>Closure planning</h2><p>Compare supply shortages and check which stops the truck can finish before the pass closes.</p><div class="brief-fields"><label>Departure <input type="datetime-local" id="brief-start"></label><label>Pass closes <input type="datetime-local" id="brief-deadline"></label></div><div id="brief-timing"></div><h3>Closure scenarios</h3><div id="brief-scenarios"></div></section>';
 }
 function mountBriefing(state,road,plan,revision){
  const start=document.querySelector('#brief-start'),deadline=document.querySelector('#brief-deadline');
@@ -11,15 +11,15 @@ function mountBriefing(state,road,plan,revision){
  function timeline(){
   const cutoff=new Date(deadline.value).getTime();let finish=new Date(start.value).getTime();
   if(!Number.isFinite(cutoff+finish)){document.querySelector('#brief-timing').textContent='Enter both times.';return}
-  const visits=road.legs.map((line,i)=>{
+  const estimates=missionData(road,plan);const visits=road.legs.map((line,i)=>{
    let metres=0;for(let j=1;j<line.length;j++)metres+=L.latLng(line[j-1]).distanceTo(line[j]);
-   finish+=metres/25000*3600000+180000;
+   finish=estimates.stops[i].finish;
    const margin=Math.floor((cutoff-finish)/60000);
    return [itineraryNames(road)[i],new Date(finish).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),margin<0?Math.abs(margin)+' min late':margin+' min to spare'];
   });
-  document.querySelector('#brief-timing').innerHTML=table(['Delivery stop','Estimated finish','Closure margin'],visits)+'<small>Local time · illustrative 25 km/h and three minutes per stop. Enter the cutoff supplied by your dispatcher.</small>';
+  document.querySelector('#brief-timing').innerHTML=table(['Delivery stop','Estimated finish','Closure margin'],visits)+'<small>Local time · 25 km/h cap or slower mapped time · 3 minutes plus 15 seconds per package. Enter the cutoff supplied by your dispatcher.</small>';
  }
- for(const field of [start,deadline])field.onchange=()=>{try{sessionStorage.setItem(field.id,field.value)}catch{}timeline()};timeline();
+ for(const field of [start,deadline])field.onchange=()=>{try{sessionStorage.setItem(field.id,field.value)}catch{}render()};timeline();
  const villages=road.order.map(id=>state.villages.find(v=>v.id===id)),ids=new Set(road.order);
  const manual=Object.fromEntries(Object.entries(state.manual).filter(([key])=>ids.has(key.split('-')[0])));
  const days=[...new Set([state.days,Math.min(30,state.days+2),Math.min(30,state.days+4)])];
@@ -28,11 +28,6 @@ function mountBriefing(state,road,plan,revision){
   return [d+' days',p.weight+' kg',p.volume+' L',p.rows.filter(r=>r.gap>0).length,p.rows.filter(r=>r.unknown).length];
  });
  document.querySelector('#brief-scenarios').innerHTML=table(['Forecast','Payload','Cargo','Unmet supply lines','Missing reports'],scenarios);
- const button=document.querySelector('#cloud-check'),result=document.querySelector('#cloud-result');
- button.onclick=async()=>{button.disabled=true;result.textContent=' Checking current load…';try{
-  const r=await fetch('/api/cloud-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});const data=await r.json();if(!r.ok)throw Error(data.error);
-  result.textContent=' Verified by '+data.functionName+' · '+data.packages+' packages · '+data.weight+' kg';
- }catch(e){result.textContent=' '+e.message}finally{button.disabled=false}};
 }
 async function loadTripHistory(){
  const node=document.querySelector('#trip-history');

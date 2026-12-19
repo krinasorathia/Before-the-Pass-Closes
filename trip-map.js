@@ -2,14 +2,15 @@
 const tripMap = (() => {
  let map, frame, truck, button, status, markers, legs, times, plan, road;
  let key='', leg=0, elapsed=0, phase='ready', running=false, lastTime;
- const drivingKph=25,deliveryTime=3*60*1000;
+ const drivingKph=25
+ function unload(index){return 180000+15000*(plan?.rows.filter(r=>r.village===road.order[index]).reduce((n,r)=>n+r.packs,0)||0)}
  let speed=1,online=true,lastMinutes=-1;
- function legTime(index){return times[index].at(-1)*3600/drivingKph}
+ function legTime(index){return Math.max(times[index].at(-1)*3600/drivingKph,1000*(road.durations?.[index]||0))}
  function showEta(){
   let remaining=0;
   if(phase!=='complete'){
-   remaining=deliveryTime+(phase==='delivery'?0:legTime(leg))-elapsed;
-   for(let i=leg+1;i<legs.length;i++)remaining+=deliveryTime+legTime(i);
+   remaining=unload(leg)+(phase==='delivery'?0:legTime(leg))-elapsed;
+   for(let i=leg+1;i<legs.length;i++)remaining+=unload(leg)+legTime(i);
   }
   const minutes=Math.ceil(Math.max(0,remaining)/60000);
   if(minutes===lastMinutes)return;
@@ -49,9 +50,9 @@ const tripMap = (() => {
   if(!running)return;
   if(lastTime!==null)elapsed+=Math.max(0,now-lastTime)*speed;
   lastTime=now;
-  while(running && elapsed >= (phase==='driving'?travelTime():deliveryTime)){
+  while(running && elapsed >= (phase==='driving'?travelTime():unload(leg))){
    if(phase==='driving'){elapsed-=travelTime();phase='delivery'}
-   else{elapsed-=deliveryTime;if(leg===legs.length-1){phase='complete';stop()}else{phase='driving';leg++}}
+   else{elapsed-=unload(leg);if(leg===legs.length-1){phase='complete';stop()}else{phase='driving';leg++}}
    update();
   }
   showEta();
@@ -153,5 +154,5 @@ const tripMap = (() => {
    fit();running=true;lastTime=null;update();frame=requestAnimationFrame(tick);
   };update();
  }
- return {mount,detach,clear};
+ return {mount,detach,clear,focus(i){if(markers[i]){map.setView(markers[i].getLatLng(),14);markers[i].openTooltip()}}};
 })();

@@ -1,0 +1,227 @@
+body.locked {
+  padding: 0 !important;
+}
+.locked .top,
+.locked main,
+body:not(.locked) #gate {
+  display: none;
+}
+#gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.access {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  max-width: 940px;
+  width: 100%;
+  background: white;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 14px 65px #10252e15;
+}
+.mountain {
+  background:
+    linear-gradient(#10252ec9, #10252e22),
+    url(winter-run.jpg) center/cover;
+  padding: 38px;
+  color: white;
+}
+.mountain img {
+  width: 148px;
+}
+.mountain h1 {
+  font-size: 40px;
+  line-height: 1.05;
+  color: white;
+  margin-top: 60px;
+}
+#sign {
+  display: grid;
+  gap: 18px;
+  padding: 44px;
+}
+#sign p,
+#sign h2 {
+  margin: 0;
+}
+.accounts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#sign label {
+  display: grid;
+  gap: 6px;
+}
+#sign input {
+  width: 100%;
+}
+.top .local {
+  display: grid;
+  gap: 10px;
+  color: #eef5f3;
+  margin-top: auto;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#logout {
+  color: #eef5f3;
+  background: transparent;
+  border: 1px solid #50686c;
+}
+.monitor-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 3fr;
+  gap: 18px;
+  margin: 20px 0;
+}
+#trip-list button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  padding: 18px;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#trip-list button[aria-pressed="true"] {
+  background: #205c59;
+  color: white;
+}
+#trip-list small {
+  color: inherit;
+}
+#track-detail {
+  background: white;
+  border-radius: 16px;
+  min-width: 0;
+  padding: 18px;
+}
+#monitor {
+  height: 330px;
+  border-radius: 10px;
+  background: #e9eeeb;
+}
+#trip-actions,
+.tools {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.dense .panel,
+.dense #track-detail {
+  padding: 12px;
+}
+.dense td,
+.dense th {
+  padding: 7px;
+}
+#messages small {
+  display: block;
+  color: #52716d;
+}
+@media (max-width: 800px) {
+  .access,
+  .monitor-grid {
+    grid-template-columns: 1fr;
+  }
+  .mountain {
+    padding: 18px;
+  }
+  .mountain h1 {
+    display: none;
+  }
+  #sign {
+    padding: 20px;
+  }
+  .top .local {
+    display: flex;
+    align-items: center;
+  }
+}
+#trip-actions a {
+  color: #205c59;
+  align-self: center;
+  font-weight: 600;
+}
+#sign label input {
+  padding: 12px;
+  border: 1px solid #cedad7;
+  border-radius: 8px;
+}
+#sign output {
+  color: #9d3e28;
+}
+#sign .accounts button:focus {
+  outline: 2px solid #26665d;
+  background: #ecf5f1;
+}
+#board .panel form label {
+  min-width: 100px;
+}
+#board select {
+  max-width: 100%;
+}
+.directions {
+  width: min(760px, 94vw);
+  border: none;
+  border-radius: 18px;
+  padding: 24px;
+  color: #162f38;
+}
+.directions::backdrop {
+  background: #0b212db0;
+}
+.directions .close {
+  float: right;
+}
+.directions a {
+  display: inline-block;
+  background: #245d59;
+  color: white;
+  padding: 12px;
+  border-radius: 8px;
+}
+.leg-map {
+  height: min(42vh, 380px);
+  margin: 16px 0;
+  background: #e6eee8;
+  border-radius: 10px;
+}
+#incident .long {
+  flex: 1 1 100%;
+}
+#incident textarea {
+  border: 1px solid #ccd7d5;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+}
+.incident-card {
+  padding: 16px;
+  margin: 14px 0;
+  background: #f5f8f7;
+  border-left: 4px solid #34756b;
+  overflow-wrap: anywhere;
+}
+.incident-card.Critical {
+  border-color: #ae3831;
+}
+.incident-card.High {
+  border-color: #bd741b;
+}
+#incidents {
+  margin-top: 18px;
+}
+.scan,.route-alert{padding:16px;background:#edf5f2;border-radius:10px;margin:16px 0}
+.scan summary{cursor:pointer;font-weight:600}.scan pre{white-space:pre-wrap}
+#sign select{padding:10px;border:1px solid #b3bfbe;border-radius:8px}
+#assign-driver{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;padding:14px;background:#edf5f2;border:1px solid #d9e6e2;border-radius:12px;margin:12px 0 16px}
+#assign-driver label{display:grid;gap:5px;flex:1 1 200px;min-width:0;font-size:13px;font-weight:600;color:#315852}
+#assign-driver select{width:100%;min-width:0}
+#assign-driver output:not(:empty){flex-basis:100%;font-size:13px;color:#275451}
+#assign-driver button:disabled{opacity:.56;cursor:default}

@@ -1,10 +1,15 @@
 import path from 'node:path';
 import os from 'node:os';
-import {mkdtemp,rm,access} from 'node:fs/promises';
+import {mkdtemp,rm,access,readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 
 
 
+const logo=(await readFile(new URL('./setu-logo.png',import.meta.url))).toString('base64')
+function branded(html){
+ if(html.includes('alt="SETU"'))return html
+ return html.replace('<header>', '<header><img alt="SETU" style="float:right;background:#10252e;border-radius:6px;padding:8px 12px;width:166px" src="data:image/png;base64,'+logo+'">')
+}
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function manifestDocument(state,route){
  const m=state.manifest,p=m.plan,items=new Map(state.catalog.map(x=>[x.id,x])),villages=new Map(state.villages.map(x=>[x.id,x.name]));
@@ -23,7 +28,7 @@ export function manifestDocument(state,route){
   }).join('')+(lines.length?'':'<tr><td colspan="5">No packages assigned at this stop.</td></tr>')+'</tbody></table></section>';
  }).join('');
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><title>'+escape(stem)+'</title><style>@page{size:A4;margin:16mm 14mm 17mm;@bottom-center{content:"SETU  ·  Page " counter(page) " of " counter(pages);font:9pt Arial;color:#48605d}}*{box-sizing:border-box}body{font:10pt/1.45 Arial,"Nirmala UI",sans-serif;color:#173336;margin:0}header{border-top:6px solid #245e52;border-bottom:1px solid #9aafa6;padding:12px 0}small{letter-spacing:1.5px;font-weight:bold}h1{font-size:28pt;line-height:1.1;margin:8px 0}header p{margin:4px 0}aside{padding:12px 0;border-bottom:1px solid #adc0b7}aside p{margin:4px 0}.total{font-weight:bold}h2{color:#245e52;font-size:14pt;margin:17px 0 5px;break-after:avoid}table{width:100%;border-collapse:collapse;font-size:9pt}thead{display:table-header-group}th,td{padding:6px 5px;border-bottom:1px solid #d0dad4;text-align:left}th{background:#eef3ed}th:nth-child(3),td:nth-child(3),th:nth-child(4),td:nth-child(4){text-align:right}tr{break-inside:avoid}footer{margin-top:25px;break-inside:avoid;border-top:1px solid #81978d;padding-top:12px}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style><header><small>SETU &nbsp; / &nbsp; INDIA DISPATCH</small><h1>Delivery manifest</h1><p>'+escape(depot)+' depot → '+escape(final)+'</p><p>'+escape(m.number||'Dispatch record')+' &nbsp; · &nbsp; '+escape(when)+' IST</p></header><aside><p><b>'+escape(status)+'</b> &nbsp; · &nbsp; '+escape(route.name)+' &nbsp; · &nbsp; '+route.km+' km</p><p>'+ids.map(id=>escape(villages.get(id))).join(' → ')+'</p><p class="total">'+sent+' packages sent &nbsp; · &nbsp; '+received+' received &nbsp; · &nbsp; '+p.weight+' kg &nbsp; · &nbsp; '+p.volume+' L</p></aside>'+sheets+'<footer>Dispatch officer ____________________ &nbsp;&nbsp; Driver ____________________<p>Received quantities are recorded in packages. A dash indicates a receipt is pending.</p></footer></html>';
- return {stem,html};
+ return {stem,html:branded(html)};
 }
 export async function makePDF(html){
  const binaries=[process.env.PASS_BROWSER,...['ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA'].flatMap(k=>process.env[k]?[path.join(process.env[k],'Microsoft/Edge/Application/msedge.exe'),path.join(process.env[k],'Google/Chrome/Application/chrome.exe')]:[]),'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'].filter(Boolean);
@@ -50,8 +55,8 @@ export async function makePDF(html){
   const {targetId}=await send('Target.createTarget',{url:'about:blank'});
   const {sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});
   const {frameTree}=await send('Page.getFrameTree',{},sessionId);
-  await send('Page.setDocumentContent',{frameId:frameTree.frame.id,html},sessionId);
-  await send('Runtime.evaluate',{expression:'document.fonts.ready.then(()=>true)',awaitPromise:true},sessionId);
+  await send('Page.setDocumentContent',{frameId:frameTree.frame.id,html:branded(html)},sessionId);
+  await send('Runtime.evaluate',{expression:'Promise.all([document.fonts.ready,...Array.from(document.images,img=>img.decode())]).then(()=>true)',awaitPromise:true},sessionId);
   const pdf=await send('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false},sessionId);
   return Buffer.from(pdf.data,'base64');
  }finally{clearTimeout(timer);const closed=new Promise(resolve=>{if(child.exitCode!==null||child.signalCode||!child.pid)resolve();else child.once('exit',resolve)});child.kill();await closed;await rm(dir,{recursive:true,force:true,maxRetries:3,retryDelay:150})}

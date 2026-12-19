@@ -1,3 +1,8 @@
+Dispatchers and Admin assign drivers in Trips after confirming a load. See START-HERE.md for the two-driver demo.
+See START-HERE.md for village permissions, Admin approvals, private mode and test logins.
+For delivery confirmation follow START-HERE.md steps 3–5. The village representative confirms packages directly, the dispatcher monitors receipts and Admin handles corrections.
+Begin with START-HERE.md for the four logins, trip tracking and testing steps.
+
 SETU — SMART ECOSYSTEM FOR TRANSPORT & UTILITIES
 Bridging Communities. Empowering Resilience.
 Local full-stack project for planning deliveries, allocating depot stock, tracking receipts, and printing manifests.
@@ -10,7 +15,7 @@ START ON WINDOWS
        npm start
 4. Open http://127.0.0.1:8080
 No npm install, database setup or API keys are required. The server uses SQLite built into Node.js.
-Opening Dashboard.html directly starts the older browser-only demo. Use the server for custom routing and database storage.
+Always start the server for sign-in and database access.
 
 BUILD A ROUTE
 Select Build or edit custom route. Choose any Indian state or union territory to zoom, or leave All India selected for an interstate trip. Search by name or click on the map. Check or edit the chosen label and select Set as depot for the starting location. Use Add stop for each delivery. Up/down arrows change order and × removes a stop. Optimize and use route compares mapped driving distances with the depot fixed and the final stop free. Up to 12 stops use an exact minimum-distance ordering on the returned road matrix. Larger trips use a heuristic that retains the entered sequence if it scores better. Reopen an older saved custom route and optimize it to update its order. The three demo routes include precomputed optimized itineraries. The route can cross state boundaries. Stops must be distinct and close to connected roads. A service error leaves the editor open for correction. For the three Himachal examples, open Demo routes. A new workspace starts with route selection. After calculating a custom route, enter a route name and choose Save route. Open Saved routes to reuse the depot, stops, order and cached driving geometry after restarting. Saved routes are independent of trip reset. To save a variation, give it a different name.
@@ -21,7 +26,6 @@ DEPOT CATEGORIES
 In Depot inventory, open Manage categories. Enter a name to add a category, or select an existing category and enter its new name to rename it. Use Move supply to assign an item. The category filter reflects these changes. Inventory changes are available before dispatch or after reopening a dispatch.
 
 DISPATCH AND CORRECTIONS
-Confirm dispatch and choose Confirm in the inline review to deduct the approved packages from the depot. Open Dispatch record. Enter the actual package count, click Confirm receipt, then review the quantity and village in the inline review. Cancel leaves stock and status unchanged.
 Undo receipt reverses the recorded stock increase and returns that line to Awaiting receipt. Enter a corrected count and confirm again. Reopen dispatch reverses every receipt on that trip, restores the depot packages and lets you revise the route and load. Both actions require confirmation. The printout includes overall status, sent and received quantities and the status of each line. Reset scenario restores the sample workspace after confirmation.
 
 PROJECT COMPONENTS

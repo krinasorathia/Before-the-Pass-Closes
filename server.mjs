@@ -1,3 +1,5 @@
+import {setupRoles} from './roles.mjs';
+import {cloud,touches} from './operations.mjs';
 import {manifestDocument,makePDF} from './manifest.mjs';
 import {verifyCloudPlan,uploadManifest} from './cloud-plan.mjs';
 import {deliveryOrder,roadMatrix} from './route-order.mjs';
@@ -13,7 +15,7 @@ import presets from './map-routes.js';
 import workflow from './workflow.js';
 
 const root=path.dirname(fileURLToPath(import.meta.url));
-const dir=process.env.PASS_DATA_DIR||path.join(root,'data');
+const dir=process.env.PASS_DATA_DIR||path.join(root,'data',process.env.SETU_ADMIN_PASSWORD?'private':'.');
 await mkdir(dir,{recursive:true});
 const db=new DatabaseSync(path.join(dir,'dispatch.sqlite'));
 db.exec('PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, rev INTEGER, body TEXT);CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, body TEXT);CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY, time TEXT, action TEXT, manifest TEXT, detail TEXT)');
@@ -84,26 +86,42 @@ async function makeRoute(input){
  const points=[input.depot,...input.stops].map(p=>{if(!p||!safeName(p.name))throw Error('Give each point a place name.');return {name:p.name,point:coord(p.point)}});
  const ids=new Set();for(const p of points){const key=p.point.join(',');if(ids.has(key))throw Error('Each stop and the depot must be distinct.');ids.add(key)}
  const orderKey='open-road-order-v1:'+JSON.stringify(points.map(p=>p.point));
- let order=getCache(orderKey);
- if(!order){order=deliveryOrder(await roadMatrix(points.map(p=>p.point),upstream));cache(orderKey,order)}
+ const matrix=getCache(orderKey+':matrix')||cache(orderKey+':matrix',await roadMatrix(points.map(p=>p.point),upstream));
+ const original=points.slice(1).reduce((sum,p,i)=>sum+(matrix[i][i+1]??Infinity),0)
+ const priorities=points.map((_,i)=>Math.max(0,Math.min(100,Number(input.scores?.[i-1])||0)))
+ const mode=input.mode||'distance'
+ const order=deliveryOrder(matrix)
+ if(mode==='priority')order.sort((a,b)=>priorities[b]-priorities[a])
+ if(mode==='balanced'){
+  const remaining=new Set(order);let last=0
+  order.length=0
+  while(remaining.size){
+   const cost=i=>(matrix[last][i]??Infinity)/(1+priorities[i]/25)
+   last=[...remaining].sort((a,b)=>cost(a)-cost(b))[0]
+   order.push(last);remaining.delete(last)
+  }
+ }
+ const block=input.block?coord(input.block):null
+ const durations=[]
  const sorted=[points[0],...order.map(i=>points[i])];points.splice(0,points.length,...sorted);
  const legs=[];let distance=0;
  for(let i=1;i<points.length;i++){
   const from=points[i-1],to=points[i];
   const pair=[from,to].map(p=>[p.point[1],p.point[0]].join(',')).join(';');
-  const key='leg:'+pair;let leg=getCache(key);
-  if(!leg){
-   const raw=await upstream('https://router.project-osrm.org/route/v1/driving/'+pair+'?overview=full&geometries=geojson&radiuses=1000;1000');
+  const key='leg:'+pair+(block?':avoid'+block.join(','):'');let leg=getCache(key);
+  if(!leg?.seconds){
+   const raw=await upstream('https://router.project-osrm.org/route/v1/driving/'+pair+'?alternatives=true&overview=full&geometries=geojson&radiuses=1000;1000');
    if(raw.code!=='Ok'||!raw.routes?.length)throw Error('No driving route found from '+from.name+' to '+to.name+'. Move the pin closer to a connected road.');
-   const line=raw.routes[0];if(!line.distance||line.geometry.coordinates.length<2)throw Error('Two stops snap to the same road point. Move one of them.');
-   leg=cache(key,{metres:line.distance,line:line.geometry.coordinates.map(([lon,lat])=>[lat,lon])});
+   const line=raw.routes.find(r=>!block||!touches(r.geometry.coordinates.map(([x,y])=>[y,x]),block,150))
+   if(!line)throw Error('No verified detour to '+to.name+' outside the 150 m exclusion. Hold this leg and review access.');if(!line.distance||line.geometry.coordinates.length<2)throw Error('Two stops snap to the same road point. Move one of them.');
+   leg=cache(key,{seconds:line.duration,metres:line.distance,line:line.geometry.coordinates.map(([lon,lat])=>[lat,lon])});
   }
-  legs.push(leg.line);distance+=leg.metres;
+  durations.push(leg.seconds);legs.push(leg.line);distance+=leg.metres;
  }
  const existing=new Map();
  for(const r of Object.values(indiaRoads))r.order.forEach((id,i)=>existing.set(r.legs[i].at(-1).join(','),id));
  const stops=points.slice(1).map(p=>({...p,id:existing.get(p.point.join(','))||'v'+createHash('sha256').update(p.point.join(',')).digest('hex').slice(0,16)}));
- const route={orderingVersion:1,name:'Custom route',depot:points[0],stops,order:stops.map(s=>s.id),image:'winter-run.jpg',km:Math.round(distance/100)/10,legs};
+ const route={durations,mode,block,originalKm:Math.round(original/100)/10,orderingVersion:1,name:'Custom route',depot:points[0],stops,order:stops.map(s=>s.id),image:points[0].point[0]<28?'valley-run.jpg':'winter-run.jpg',km:Math.round(distance/100)/10,legs};
  route.token=createHash('sha256').update(JSON.stringify(route)).digest('hex');
  return cache('route:'+route.token,route);
 }
@@ -163,22 +181,32 @@ function commit(body){
   if(body.revision!==revision)throw failure(409,'Another tab updated this trip. The latest version has been loaded. Review and retry.');
   const action=body.action,previousId=state.manifest?.id||'';
   if(action==='draft')state=draft(state,body.state);
-  else if(action==='reset')state=fresh();
+  else if(action==='reset'){
+   if(db.prepare('SELECT id FROM activeTrips LIMIT 1').get())throw Error('Close outstanding trips before resetting the shared inventory.')
+   db.exec("DELETE FROM cache WHERE key='draft-trip'");state=fresh()
+  }
   else if(action==='archive'){
    const m=state.manifest;
    if(!m||m.plan.rows.some(r=>r.packs&&!Object.hasOwn(m.receipts,r.key)))throw Error('Record all delivery receipts before closing this trip.');
    const doc=documentFor(state);db.prepare('INSERT INTO trip_archive(title,html) VALUES(?,?)').run(doc.stem,doc.html);
    state.manifest=null;state.manual={};
   }
-  else if(['receipt','undo-receipt','reopen','dispatch'].includes(action))workflow.deliveryAction(state,action,body,()=>planned(state));
+  else if(['village-receipt','receipt','undo-receipt','reopen','dispatch'].includes(action))workflow.deliveryAction(state,action,body,()=>planned(state));
   else throw Error('Unknown operation.');
   if(action==='dispatch'){
    const seq=db.prepare("SELECT COUNT(*) AS n FROM changes WHERE action='dispatch'").get().n+1;
    state.manifest.number='Dispatch '+String(seq).padStart(4,'0');
    state.manifest.planner=process.env.PASS_LAMBDA_NAME?'AWS Lambda verified':'Local planner';
   }
+  if(previousId&&state.manifest){
+   const track=JSON.parse(db.prepare('SELECT body FROM tracking WHERE id=?').get(previousId)?.body||'{}')
+   if(track.queue){
+    for(const key of Object.keys(state.manifest.receipts))delete track.queue[key]
+    db.prepare('UPDATE tracking SET body=? WHERE id=?').run(JSON.stringify(track),previousId)
+   }
+  }
   db.prepare('UPDATE workspace SET rev=?,body=? WHERE id=1').run(++revision,JSON.stringify(state));
-  if(action!=='draft')db.prepare('INSERT INTO changes(time,action,manifest,detail) VALUES(?,?,?,?)').run(new Date().toISOString(),action,previousId||state.manifest?.id||'',JSON.stringify({key:body.key,count:body.count}));
+  if(action!=='draft')db.prepare('INSERT INTO changes(time,action,manifest,detail) VALUES(?,?,?,?)').run(new Date().toISOString(),action,previousId||state.manifest?.id||'',JSON.stringify({key:body.key,count:body.count,village:body.village,lines:body.lines}));
   db.exec('COMMIT');return {revision,state};
  }catch(e){db.exec('ROLLBACK');throw e}
 }
@@ -186,17 +214,26 @@ function documentFor(state){
  if(!state.manifest)throw Error('Confirm the dispatch before exporting its manifest.');
  return manifestDocument(state,state.road==='custom'?state.customRoute:(state.optimizedDemo?demoBundle.optimizedDemos:indiaRoads)[state.road||'pass']);
 }
-const assets=new Set(['optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','setu-logo.png','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
+const team=setupRoles(db,readState,indiaRoads,upstream,demoBundle.optimizedDemos);
+const assets=new Set(['chat.js','import-report.js',...['tesseract.esm.min.js','worker.min.js','eng.traineddata.gz','tesseract-core-lstm.wasm.js','pdf.min.mjs','pdf.worker.min.mjs'].map(n=>'vendor/ocr/'+n),'portal.js','portal.css','session.js','mission.js','operations.js','operations.css','field.html','field.js','sw.js','qr.js','optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','setu-logo.png','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://localhost');
   if(!['localhost','127.0.0.1'].includes(new URL('http://'+req.headers.host).hostname))throw failure(403,'Use localhost to open the workspace.');
+  if(url.pathname==="/login-mode")return json(res,200,{privateMode:!!process.env.SETU_ADMIN_PASSWORD})
+  const role=url.pathname.startsWith('/api/')&&!['/api/login','/api/register'].includes(url.pathname)?team.authorize(req,url.pathname):null
   if(req.method==='POST'){
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)throw failure(403,'Open the local dashboard.');
    if(!req.headers['content-type']?.startsWith('application/json'))throw failure(415,'JSON is required.');
    const body=await bodyOf(req);
-   if(url.pathname==='/api/saved-routes'){
+   if(url.pathname==='/api/workspace'&&role!=='admin'&&['receipt','undo-receipt','village-receipt','reset','reopen'].includes(body.action))throw failure(403,'Only Admin can override receipts or reset a dispatch.')
+   if(['/api/register','/api/login','/api/logout','/api/team'].includes(url.pathname))return json(res,200,team.handle(url.pathname,body,req,role))
+   if(url.pathname==='/api/operations'){
+     if(!['brief','alert','sync'].includes(body.action)||typeof body.summary!=='string'||body.summary.length>4000)throw Error('Invalid mission summary.')
+     return json(res,200,{message:await cloud(body.action,body.summary)})
+    }
+    if(url.pathname==='/api/saved-routes'){
     const name=String(body.name||'').trim(),route=getCache('route:'+body.token);
     if(!route||!safeName(name)||name.length>80)throw Error('Choose a calculated route and enter a name up to 80 characters.');
     if(db.prepare('SELECT id FROM saved_routes WHERE name=?').get(name))throw Error('That route name is already used. Choose another name.');
@@ -233,6 +270,7 @@ http.createServer(async(req,res)=>{
     db.prepare('UPDATE saved_routes SET token=? WHERE id=? AND token=?').run(updated.token,url.pathname.split('/').pop(),row.token);
     return json(res,200,updated)}
 
+   if(url.pathname==='/api/settings')return json(res,200,['PASS_LAMBDA_NAME','PASS_MANIFEST_BUCKET','SETU_TOPIC','SETU_MODEL','SETU_TABLE'].filter(k=>process.env[k]))
    if(url.pathname==='/api/workspace')return json(res,200,readState());
    if(url.pathname==='/api/place-at')return json(res,200,await reversePlace(Number(url.searchParams.get('lat')),Number(url.searchParams.get('lon'))));
    if(url.pathname==='/api/archive')return json(res,200,db.prepare('SELECT id,title FROM trip_archive ORDER BY id DESC').all());
@@ -246,7 +284,7 @@ http.createServer(async(req,res)=>{
    if(url.pathname==='/api/place-suggestions')return json(res,200,suggestPlaces(url.searchParams.get('q')||'',url.searchParams.get('state')||''));
    if(url.pathname==='/api/places')return json(res,200,await placeSearch(url.searchParams.get('q')||''));
    const file=url.pathname==='/'?'Dashboard.html':url.pathname.slice(1);
-   if(assets.has(file)){const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}
+   if(assets.has(file)){const mime={'.mjs':'text/javascript','.gz':'application/octet-stream','.html':'text/html','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png'};res.writeHead(200,{'Content-Type':mime[path.extname(file)],'Cache-Control':'no-cache'});return res.end(await readFile(path.join(root,file)))}
   }
   throw failure(404,'Not found.');
  }catch(e){json(res,e.status||400,{error:e.message})}
