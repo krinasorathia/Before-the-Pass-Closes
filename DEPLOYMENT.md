@@ -1,4 +1,8 @@
-﻿# SETU — AWS Cloud Deployment
+## Live Website
+
+[Launch SETU](https://setu-winter.duckdns.org)
+
+# SETU — AWS Cloud Deployment
 
 SETU is a winter supply-chain management platform designed to help mountain communities prepare for road closures and supply shortages.
 
