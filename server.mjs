@@ -1,3 +1,4 @@
+import {startAlerts} from "./emergency-sns.mjs";
 import {setupRoles} from './roles.mjs';
 import {cloud,touches} from './operations.mjs';
 import {manifestDocument,makePDF} from './manifest.mjs';
@@ -215,6 +216,7 @@ function documentFor(state){
  return manifestDocument(state,state.road==='custom'?state.customRoute:(state.optimizedDemo?demoBundle.optimizedDemos:indiaRoads)[state.road||'pass']);
 }
 const team=setupRoles(db,readState,indiaRoads,upstream,demoBundle.optimizedDemos);
+const alerts=startAlerts(db,process.env.SETU_TOPIC,!process.env.SETU_ADMIN_PASSWORD);
 const assets=new Set(['chat.js','import-report.js',...['tesseract.esm.min.js','worker.min.js','eng.traineddata.gz','tesseract-core-lstm.wasm.js','pdf.min.mjs','pdf.worker.min.mjs'].map(n=>'vendor/ocr/'+n),'portal.js','portal.css','session.js','mission.js','operations.js','operations.css','field.html','field.js','sw.js','qr.js','optimized-demos.js','workspace-tools.js','briefing.js','Dashboard.html','desk.css','field.css','planner.js','map-base.js','map-routes.js','map-india.js','map-labels.js','trip-map.js','custom-route.js','workflow.js','desk.js','setu-logo.png','terrain.jpg','winter-run.jpg','valley-run.jpg','ridge-run.jpg','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css']);
 const port=Number(process.env.PORT)||8080;
 http.createServer(async(req,res)=>{
@@ -222,13 +224,17 @@ http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(!['localhost','127.0.0.1'].includes(new URL('http://'+req.headers.host).hostname))throw failure(403,'Use localhost to open the workspace.');
   if(url.pathname==="/login-mode")return json(res,200,{privateMode:!!process.env.SETU_ADMIN_PASSWORD})
-  const role=url.pathname.startsWith('/api/')&&!['/api/login','/api/register'].includes(url.pathname)?team.authorize(req,url.pathname):null
+  const role=url.pathname.startsWith('/api/')&&!['/api/login','/api/register','/api/password-reset'].includes(url.pathname)?team.authorize(req,url.pathname):null
   if(req.method==='POST'){
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host)throw failure(403,'Open the local dashboard.');
    if(!req.headers['content-type']?.startsWith('application/json'))throw failure(415,'JSON is required.');
    const body=await bodyOf(req);
    if(url.pathname==='/api/workspace'&&role!=='admin'&&['receipt','undo-receipt','village-receipt','reset','reopen'].includes(body.action))throw failure(403,'Only Admin can override receipts or reset a dispatch.')
-   if(['/api/register','/api/login','/api/logout','/api/team'].includes(url.pathname))return json(res,200,team.handle(url.pathname,body,req,role))
+   if(['/api/password-reset','/api/register','/api/login','/api/logout','/api/team'].includes(url.pathname)){
+     const result=team.handle(url.pathname,body,req,role);
+     if(Array.isArray(result?.incidents))for(const report of result.incidents)report.alertState=alerts.status(report.id);
+     return json(res,200,result);
+   }
    if(url.pathname==='/api/operations'){
      if(!['brief','alert','sync'].includes(body.action)||typeof body.summary!=='string'||body.summary.length>4000)throw Error('Invalid mission summary.')
      return json(res,200,{message:await cloud(body.action,body.summary)})

@@ -24,13 +24,14 @@ function loginView() {
     )
     .join(
       "",
-    )}</div><label>Username<input name="role" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button class="primary">Sign in</button><button type="button" id="register">Create account</button><output></output></form></section>`;
+    )}</div><label>Username<input name="role" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button class="primary">Sign in</button><button type="button" id="register">Create account</button><button type="button" id="forgot-password">Forgot password?</button><output></output></form></section>`;
   const form = getEl("sign");
   if (privateMode) {
     form.querySelector(".accounts").remove();
     form.querySelector("p").textContent = "Use your approved account.";
   }
   getEl("register").onclick = registration;
+  getEl("forgot-password").onclick = forgotPassword;
   for (const b of gate.querySelectorAll("button[data-account]"))
     b.onclick = () => {
       const id = b.dataset.account;
@@ -616,6 +617,7 @@ function bindPortal() {
       const refresh = document.createElement("button");
       refresh.textContent = "Refresh accounts";
       root.lastElementChild.append(refresh);
+      showResetRequests(root);
       refresh.onclick = async () => {
         account = await teamCall();
         if (refresh.isConnected) render();
@@ -1123,6 +1125,11 @@ function emergencies() {
         "</p><p>" +
         escapeText(r.details) +
         "</p>" +
+        (r.alertState ? "<p role='status'>SNS · " + ({
+          off:"Disabled when reported", queued:"Queued", sending:"Sending…",
+          retry:"Retry scheduled", accepted:"Accepted by SNS", failed:"Unconfirmed after 3 attempts · Contact dispatch directly",
+          resolved:"Resolved before next attempt"
+        }[r.alertState] || "Unknown") + "</p>" : "") +
         r.history
           .map(
             (h) =>
@@ -1312,4 +1319,83 @@ function registration() {
       form.querySelector("output").textContent = err.message;
     }
   };
+}
+
+function forgotPassword() {
+  const form = getEl("sign");
+  const existing=form.elements.role.value;
+  form.innerHTML=`<h2>Forgot password?</h2>
+    <p>For approved accounts. The server owner manages the main Admin password separately.</p>
+    <label>Username<input name="username" required maxlength="35" autocomplete="username"></label>
+    <button class="primary">Request reset</button>
+    <button type="button" id="has-code">I have a code</button>
+    <button type="button" id="back-sign">Back to sign in</button>
+    <output role="status"></output>`;
+  form.elements.username.value=existing;
+  getEl("back-sign").onclick=loginView;
+  function redeem(requested){
+    const name=form.elements.username.value;
+    form.innerHTML=`<h2>Reset password</h2>
+      <p>${requested?"If your account is eligible, the Admin can now see your request. ":""}Contact your Admin privately for a code. It expires 15 minutes after issue.</p>
+      <label>Username<input name="username" required maxlength="35" autocomplete="username"></label>
+      <label>One-time code<input name="code" required autocomplete="one-time-code" spellcheck="false"></label>
+      <label>New password<input type="password" name="password" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+      <label>Confirm password<input type="password" name="repeat" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+      <button class="primary">Reset password</button>
+      <button type="button" id="back-sign">Back to sign in</button><output role="status"></output>`;
+    form.elements.username.value=name;
+    getEl("back-sign").onclick=loginView;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const f=form.elements;
+      const output=form.querySelector("output"),button=form.querySelector(".primary");
+      if(f.password.value!==f.repeat.value){output.textContent="Passwords must match.";return;}
+      button.disabled=true;
+      try{
+        const username=f.username.value;
+        await teamCall({action:"reset",username,code:f.code.value,password:f.password.value},"/api/password-reset");
+        loginView();
+        getEl("sign").elements.role.value=username;
+        getEl("sign").querySelector("output").textContent="Password updated. Sign in again.";
+      }catch(err){output.textContent=err.message;}
+      finally{button.disabled=false;}
+    };
+  }
+  getEl("has-code").onclick=()=>redeem(false);
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const button=form.querySelector(".primary");
+    button.disabled=true;
+    try{
+      await teamCall({action:"request",username:form.elements.username.value},"/api/password-reset");
+      if(button.isConnected)redeem(true);
+    }catch(err){form.querySelector("output").textContent=err.message;}
+    finally{button.disabled=false;}
+  };
+}
+function showResetRequests(root) {
+  if(account.username!=="admin"||!account.resets?.length)return;
+  root.insertAdjacentHTML("beforeend",panel("Password reset requests",
+    "Verify the person through a trusted contact before issuing a code. Send it privately, never in an emergency alert.",
+    '<div id="reset-requests"></div>'));
+  const box=getEl("reset-requests");
+  for(const item of account.resets){
+    const row=document.createElement("div"), b=document.createElement("button"),out=document.createElement("output");
+    row.append(item.username+" ",b,out);box.append(row);
+    b.textContent=item.issued?"Replace code":"Issue code";
+    b.onclick=async()=>{
+      if(!await askHere(b,"Have you verified the identity of "+item.username+"? Any previous code will expire."))return;
+      b.disabled=true;
+      try{
+        const {code}=await teamCall({action:"issue-reset",username:item.username});
+        b.textContent="Replace code";
+        const value=document.createElement("code"),hide=document.createElement("button");
+        value.textContent=code;hide.textContent="Hide";
+        hide.onclick=()=>out.replaceChildren();
+        out.replaceChildren(" Valid for 15 minutes · ",value," ",hide);
+        setTimeout(()=>{if(value.isConnected)out.replaceChildren();},60000);
+      }catch(err){out.textContent=err.message;}
+      finally{b.disabled=false;}
+    };
+  }
 }

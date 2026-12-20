@@ -32,6 +32,10 @@ export async function uploadManifest(bytes,stem){
   const args=['s3api','put-object','--bucket',bucket,'--key',key,'--body','manifest.pdf','--content-type','application/pdf','--output','json','--no-cli-pager'];
   if(process.env.AWS_REGION)args.push('--region',process.env.AWS_REGION);
   await run('aws',args,{cwd:dir,timeout:45000,windowsHide:true});return {location:'s3://'+bucket+'/'+key};
- }catch{throw Error('S3 upload failed. Check the bucket, AWS CLI login, region and s3:PutObject permission.')}
- finally{await rm(dir,{recursive:true,force:true})}
+}catch(e){
+ console.error('S3 upload error:', e.stderr || e.message);
+ console.error('Error code:', e.code);
+ console.error('Process killed:', e.killed);
+ throw Error('S3 upload failed. Check the server terminal for details.');
+} finally{await rm(dir,{recursive:true,force:true})}
 }

@@ -1,3 +1,4 @@
+import {recovery} from "./recovery.mjs";
 import { driverAccess, driverDenied } from "./driver-access.mjs";
 import { answer } from "./assistant.mjs";
 import workflow from "./workflow.js";
@@ -25,6 +26,7 @@ export function setupRoles(db, readState, roads, fetchRoad, optimized = {}) {
  CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY,report TEXT);
  CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,role TEXT,trip TEXT,message TEXT,stamp TEXT);`);
   initializeAccess(db);
+  const resets=recovery(db,sessions);
   const drivers = driverAccess(db, privateMode);
   const lookup = (table, id) =>
     JSON.parse(
@@ -144,6 +146,7 @@ export function setupRoles(db, readState, roads, fetchRoad, optimized = {}) {
     return session.role;
   }
   function handle(path, body, req, role) {
+    if(path==="/api/password-reset")return resets.handle(body,req);
     if (path === "/api/register") {
       const username = String(body.username || "")
           .trim()
@@ -234,6 +237,7 @@ export function setupRoles(db, readState, roads, fetchRoad, optimized = {}) {
     }
     const session = sessions.get(req?.headers?.authorization?.slice(7));
     const user = session?.role === role ? session.username : role;
+    if(path==="/api/team" && body.action==="issue-reset")return resets.issue(body.username,req);
     if (body.action === "member") {
       if (role !== "admin") denied();
       const member = db
@@ -247,6 +251,7 @@ export function setupRoles(db, readState, roads, fetchRoad, optimized = {}) {
           "INSERT INTO village_access(username,village) VALUES(?,?) ON CONFLICT(username) DO UPDATE SET village=excluded.village",
         ).run(body.username, body.village);
       }
+      if(!body.enable)resets.clear(body.username);
       if (!body.enable && member.role === "driver")
         drivers.release(body.username, user);
       db.prepare("UPDATE members SET enabled=? WHERE username=?").run(
@@ -833,6 +838,7 @@ export function setupRoles(db, readState, roads, fetchRoad, optimized = {}) {
       role,
       revision,
       username: user,
+      resets: role==="admin" && user==="admin" ? resets.list() : [],
       privateMode,
       assignedVillage: assigned?.name,
       members:
